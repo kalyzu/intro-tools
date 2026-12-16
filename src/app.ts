@@ -14,7 +14,7 @@ import { encodeMp3 } from './audio/mp3';
 import { WaveformRenderer } from './waveform/renderer';
 import { AutomationEditor } from './ui/automation-editor';
 import { VolumeEditor } from './ui/volume-editor';
-import { detectDrumOnsets } from './audio/onset';
+import { detectDrumOnsetsSmart } from './audio/onset-model';
 import { findRepeatingPattern, extendPattern } from './audio/pattern';
 import type { FilterSlope } from './audio/filter';
 import { DEFAULT_REVERB_SETTINGS, type ReverbSettings } from './audio/reverb';
@@ -293,7 +293,7 @@ class LowPassEditor {
     const applySuggestedBtn = document.getElementById('apply-suggested-btn') as HTMLButtonElement | null;
     const clearSuggestedBtn = document.getElementById('clear-suggested-btn') as HTMLButtonElement | null;
     const suggestPatternBtn = document.getElementById('suggest-pattern-btn') as HTMLButtonElement | null;
-    suggestBtn?.addEventListener('click', () => this.generateSuggested());
+    suggestBtn?.addEventListener('click', () => { void this.generateSuggested(); });
     toggleSuggestedBtn?.addEventListener('click', () => this.toggleSuggested());
     applySuggestedBtn?.addEventListener('click', () => this.applySuggested());
     clearSuggestedBtn?.addEventListener('click', () => this.clearSuggested());
@@ -1048,12 +1048,33 @@ class LowPassEditor {
     }
   }
 
-  private generateSuggested(): void {
-    if (!this.trimmedBuffer) return;
+  private async generateSuggested(): Promise<void> {
+    const buffer = this.trimmedBuffer;
+    if (!buffer) return;
+
+    const suggestBtn = document.getElementById('suggest-btn') as HTMLButtonElement | null;
+    const previousLabel = suggestBtn?.textContent ?? null;
+    const previousDisabled = suggestBtn?.disabled ?? false;
+    if (suggestBtn) {
+      suggestBtn.disabled = true;
+      suggestBtn.textContent = 'Detecting…';
+    }
+
+    let times: number[];
+    try {
+      times = await detectDrumOnsetsSmart(buffer);
+    } finally {
+      if (suggestBtn) {
+        suggestBtn.disabled = previousDisabled;
+        if (previousLabel !== null) suggestBtn.textContent = previousLabel;
+      }
+    }
+    // Abort if the buffer was replaced/changed while detecting.
+    if (this.trimmedBuffer !== buffer) return;
 
     // If green suggestions already exist, correct them instead of adding new ones
     if (this.suggestedMarkers.length > 0) {
-      const freshTimes = detectDrumOnsets(this.trimmedBuffer);
+      const freshTimes = times;
       let corrected = 0;
       for (const sm of this.suggestedMarkers) {
         // Find closest fresh detection within 60ms
@@ -1108,7 +1129,6 @@ class LowPassEditor {
     }
 
     // No existing suggestions: generate fresh from detection
-    const times = detectDrumOnsets(this.trimmedBuffer);
     const newMarkers: Marker[] = [];
     for (const t of times) {
       const clamped = Math.max(0, Math.min(this.getTrimDuration(), t));

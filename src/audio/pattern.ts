@@ -3,7 +3,7 @@
 
 export interface Pattern {
   interval: number; // average interval, for consumers that need a single estimate
-  intervals: number[]; // repeating interval sequence in seconds
+  intervals: number[]; // repeating interval sequence in seconds, aligned to the first marker
   nextIntervalIndex: number; // next position in intervals after the seed markers
   phase: number; // first marker time
   confidence: number; // 0-1
@@ -28,39 +28,49 @@ export function findRepeatingPattern(
 ): Pattern | null {
   const tolAbs = options.toleranceSec ?? 0.06;
   const tolRel = options.toleranceRel ?? 0.08;
-  const minRepeats = Math.max(2, options.minRepeats ?? 2);
+  const minRepeats = Math.max(1, Math.floor(options.minRepeats ?? 2));
 
-  if (times.length < 2) return null;
+  const sorted = times
+    .filter(t => Number.isFinite(t))
+    .sort((a, b) => a - b);
+  if (sorted.length < 2) return null;
 
-  const sorted = [...times].sort((a, b) => a - b);
   const iois: number[] = [];
   for (let i = 0; i < sorted.length - 1; i++) {
     const d = sorted[i + 1] - sorted[i];
-    if (d > 0) iois.push(d);
+    if (d > 1e-6) iois.push(d);
   }
   if (iois.length === 0) return null;
 
-  // Find the shortest repeated IOI sequence (e.g. A-B-C-A-B-C).
-  let intervals = iois;
+  // Find the shortest interval period whose by-position repeats agree.
+  // interval 0 is always the gap from the first seed marker to the second,
+  // so `intervals` stays phase-aligned with `phase`.
+  let intervals: number[] = iois.slice();
   let cycles = 1;
-  for (let period = 1; period <= Math.floor(iois.length / minRepeats); period++) {
+  const maxPeriod = Math.floor(iois.length / Math.max(2, minRepeats));
+  for (let period = 1; period <= maxPeriod; period++) {
     const groups = Array.from({ length: period }, () => [] as number[]);
     for (let i = 0; i < iois.length; i++) groups[i % period].push(iois[i]);
     const repeats = Math.min(...groups.map(group => group.length));
     if (repeats < minRepeats) continue;
 
+    const means: number[] = [];
     const matches = groups.every(group => {
       const mean = group.reduce((sum, value) => sum + value, 0) / group.length;
       const tolerance = Math.max(tolAbs, mean * tolRel);
-      return group.every(value => Math.abs(value - mean) <= tolerance);
+      if (!group.every(value => Math.abs(value - mean) <= tolerance)) return false;
+      means.push(mean);
+      return true;
     });
     if (matches) {
-      intervals = groups.map(group => group.reduce((sum, value) => sum + value, 0) / group.length);
+      intervals = means;
       cycles = repeats;
       break;
     }
   }
+
   const interval = intervals.reduce((sum, value) => sum + value, 0) / intervals.length;
+  if (!Number.isFinite(interval) || interval <= 0) return null;
   const tolerance = Math.max(tolAbs, interval * tolRel);
   const confidence = cycles > 1 ? Math.min(1, 0.5 + cycles * 0.1) : 0.3;
   return {
@@ -86,24 +96,28 @@ export function extendPattern(
   const allExisting = [...existingTimes, ...sortedSeed].sort((a, b) => a - b);
   const result: number[] = [];
 
-  if (sortedSeed.length < 2 || pattern.intervals.length === 0) return result;
+  const seq = pattern.intervals.filter(v => Number.isFinite(v) && v > 0);
+  if (sortedSeed.length < 2 || seq.length === 0) return result;
 
   const isExisting = (time: number) => allExisting.some(existing => Math.abs(existing - time) < 0.03);
   const first = sortedSeed[0];
   const last = sortedSeed[sortedSeed.length - 1];
+
   let time = last;
-  let index = pattern.nextIntervalIndex;
+  let index = ((pattern.nextIntervalIndex % seq.length) + seq.length) % seq.length;
   while (time < duration) {
-    time += pattern.intervals[index];
-    index = (index + 1) % pattern.intervals.length;
+    time += seq[index];
+    index = (index + 1) % seq.length;
+    if (!Number.isFinite(time)) break;
     if (time <= duration && !isExisting(time)) result.push(time);
   }
 
   time = first;
-  index = pattern.intervals.length - 1;
+  index = seq.length - 1;
   while (time > 0) {
-    time -= pattern.intervals[index];
-    index = (index - 1 + pattern.intervals.length) % pattern.intervals.length;
+    time -= seq[index];
+    index = (index - 1 + seq.length) % seq.length;
+    if (!Number.isFinite(time)) break;
     if (time >= 0 && !isExisting(time)) result.push(time);
   }
 
@@ -111,59 +125,78 @@ export function extendPattern(
 }
 
 /**
- * Smart combine: Use pattern to filter/correct raw detections.
- * Given raw onsets (high recall) and pattern, keep only those near grid and fill gaps.
+ * Smart combine: use the full interval sequence to filter/snap raw detections
+ * to the pattern grid and fill any missing grid positions between them.
  */
 export function quantizeToPattern(
   rawTimes: number[],
   pattern: Pattern,
   duration: number
 ): { filtered: number[]; filled: number[] } {
-  const tol = pattern.tolerance;
-  const interval = pattern.interval;
-  // Simpler: generate grid from phase
-  const gridTimes: number[] = [];
-  for (let k = 0; k * interval <= duration + interval; k++) {
-    const t = pattern.phase + k * interval;
-    // Also try anchor at 0
-    const t2 = k * interval;
-    if (t >= 0 && t <= duration) gridTimes.push(t);
-    if (t2 >= 0 && t2 <= duration && Math.abs(t2 - t) > 0.01) gridTimes.push(t2);
-  }
-  gridTimes.sort((a, b) => a - b);
+  const raw = rawTimes.filter(t => Number.isFinite(t)).sort((a, b) => a - b);
+  const seq = pattern.intervals.filter(v => Number.isFinite(v) && v > 0);
+  if (raw.length === 0 || seq.length === 0) return { filtered: [], filled: [] };
 
-  const filtered: number[] = [];
-  const used = new Set<number>();
-  for (const raw of rawTimes) {
-    // Find nearest grid point
+  const tol = pattern.tolerance;
+  const gridTimes: number[] = [];
+  const pushGrid = (t: number) => {
+    if (t >= 0 && t <= duration) gridTimes.push(t);
+  };
+
+  // Forward and backward from the phase, using the actual repeating sequence
+  // (not just pattern.interval, which would destroy uneven rhythms).
+  pushGrid(pattern.phase);
+  let time = pattern.phase;
+  let index = 0;
+  while (time <= duration) {
+    time += seq[index];
+    index = (index + 1) % seq.length;
+    if (!Number.isFinite(time)) break;
+    pushGrid(time);
+  }
+
+  time = pattern.phase;
+  index = seq.length - 1;
+  while (time >= 0) {
+    time -= seq[index];
+    index = (index - 1 + seq.length) % seq.length;
+    if (!Number.isFinite(time)) break;
+    pushGrid(time);
+  }
+
+  gridTimes.sort((a, b) => a - b);
+  const uniqueGrid = gridTimes.filter((t, i) => i === 0 || t - gridTimes[i - 1] > 1e-6);
+
+  // Map each grid point to the closest raw detection within tolerance.
+  const bestRawForGrid = new Map<number, number>(); // grid index -> distance
+  for (const r of raw) {
+    let bestIdx = -1;
     let bestDist = Infinity;
-    let bestGrid = -1;
-    for (let i = 0; i < gridTimes.length; i++) {
-      const d = Math.abs(raw - gridTimes[i]);
+    for (let i = 0; i < uniqueGrid.length; i++) {
+      const d = Math.abs(r - uniqueGrid[i]);
       if (d < bestDist) {
         bestDist = d;
-        bestGrid = i;
+        bestIdx = i;
       }
     }
-    if (bestDist < tol) {
-      // Snap to grid? Keep raw time but mark as in-pattern
-      filtered.push(raw);
-      used.add(bestGrid);
+    if (bestIdx >= 0 && bestDist <= tol) {
+      const prev = bestRawForGrid.get(bestIdx);
+      if (prev === undefined || bestDist < prev) bestRawForGrid.set(bestIdx, bestDist);
     }
   }
-  // Find gaps where grid has no raw within tol -> fill
+
+  const filtered = [...bestRawForGrid.keys()]
+    .map(i => uniqueGrid[i])
+    .sort((a, b) => a - b);
+
   const filled: number[] = [];
-  for (let i = 0; i < gridTimes.length; i++) {
-    if (used.has(i)) continue;
-    const gt = gridTimes[i];
-    // Check if there's any raw near this grid (already filtered)
-    const hasRaw = rawTimes.some(rt => Math.abs(rt - gt) < tol);
-    if (!hasRaw) {
-      // Only fill if it's between first and last raw and not at very start
-      if (gt > Math.min(...rawTimes) - interval && gt < Math.max(...rawTimes) + interval) {
-        filled.push(gt);
-      }
-    }
+  const minRaw = raw[0];
+  const maxRaw = raw[raw.length - 1];
+  for (let i = 0; i < uniqueGrid.length; i++) {
+    if (bestRawForGrid.has(i)) continue;
+    const gt = uniqueGrid[i];
+    if (gt > minRaw && gt < maxRaw) filled.push(gt);
   }
-  return { filtered, filled };
+
+  return { filtered, filled: filled.sort((a, b) => a - b) };
 }
