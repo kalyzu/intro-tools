@@ -31,11 +31,12 @@
         <div id="clip-info" class="clip-info" hidden>
           <span id="file-name" class="file-name"></span>
           <span id="trim-duration" class="trim-duration"></span>
+          <button id="open-another-btn" class="btn btn-small" title="Open a different audio file">Open…</button>
         </div>
         <button id="theme-toggle-btn" class="btn btn-icon" title="Toggle light / dark mode" aria-label="Toggle light / dark mode">
           <img id="theme-icon" src="" alt="" width="16" height="16">
         </button>
-        <button id="info-btn" class="btn btn-icon" title="About this project" aria-label="About this project">
+        <button id="info-btn" class="btn btn-icon" title="About this project" aria-label="About this project" aria-haspopup="dialog" aria-expanded="false">
           <span class="icon-info" aria-hidden="true">i</span>
         </button>
       </div>
@@ -50,7 +51,7 @@
           <span id="loading-label">Loading audio…</span>
           <span id="loading-percent" class="loading-percent" aria-hidden="true" hidden></span>
         </div>
-        <div id="loading-progress" class="loading-progress" role="progressbar" aria-label="Export progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+        <div id="loading-progress" class="loading-progress" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
           <div id="loading-progress-fill" class="loading-progress-fill"></div>
         </div>
       </div>
@@ -65,7 +66,7 @@
           <p class="drop-subtext">or click "Open Audio"</p>
           <p class="drop-formats">WAV, MP3, OGG, FLAC, AAC</p>
         </div>
-        <input type="file" id="file-input" accept="audio/*" style="display: none;">
+        <input type="file" id="file-input" accept=".wav,.mp3,.ogg,.flac,.aac,audio/*" style="display: none;">
       </div>
 
       <div id="trim-content" class="editor-area" hidden>
@@ -235,11 +236,10 @@
           </div>
           <div class="suggested-controls">
             <button id="suggest-btn" class="btn btn-small btn-success">Suggest Beats</button>
-            <button id="suggest-pattern-btn" class="btn btn-small" style="border-color: var(--accent); color: var(--accent);">Suggest Pattern</button>
-            <button id="toggle-suggested-btn" class="btn btn-small">Hide Suggested</button>
+            <button id="toggle-suggested-btn" class="btn btn-small" disabled>Hide Suggested</button>
             <button id="apply-suggested-btn" class="btn btn-small btn-primary" disabled>Apply Suggestions</button>
-            <button id="clear-suggested-btn" class="btn btn-small">Clear Suggested</button>
-            <span class="suggested-hint">Green = suggested (editable) • Pattern = from yellow markers</span>
+            <button id="clear-suggested-btn" class="btn btn-small" disabled>Clear Suggested</button>
+            <span class="suggested-hint">Green diamonds = suggested beats (editable)</span>
           </div>
           <canvas id="marker-canvas" class="waveform-canvas"></canvas>
         </div>
@@ -286,7 +286,7 @@
           <kbd>Shift</kbd>+scroll to pan.
         </p>
         <p class="info-text">
-          Check out the <a href="#" class="info-link">project repo</a>!
+          Check out the <a href="https://github.com/kalyzu/intro-tools" class="info-link" target="_blank" rel="noopener noreferrer">project repo</a>!
         </p>
         <p class="info-text">
           Icons by <a href="https://icons8.com" class="info-link">Icons8</a>.

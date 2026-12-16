@@ -15,7 +15,6 @@ import { WaveformRenderer } from './waveform/renderer';
 import { AutomationEditor } from './ui/automation-editor';
 import { VolumeEditor } from './ui/volume-editor';
 import { detectDrumOnsetsSmart } from './audio/onset-model';
-import { findRepeatingPattern, extendPattern } from './audio/pattern';
 import type { FilterSlope } from './audio/filter';
 import { DEFAULT_REVERB_SETTINGS, type ReverbSettings } from './audio/reverb';
 import moonIcon from '../img/moon.svg';
@@ -86,18 +85,27 @@ class LowPassEditor {
     this.setupThemeToggle();
     this.setupInfoPopup();
 
-    openBtn.addEventListener('click', () => fileInput.click());
+    const openAnotherBtn = document.getElementById('open-another-btn') as HTMLButtonElement | null;
+    const openFilePicker = () => fileInput.click();
+    openBtn.addEventListener('click', openFilePicker);
+    openAnotherBtn?.addEventListener('click', openFilePicker);
     fileInput.addEventListener('change', (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (file) this.loadFile(file);
+      const input = e.target as HTMLInputElement;
+      const file = input.files?.[0];
+      // Reset so choosing the same file again still fires "change".
+      input.value = '';
+      if (file) void this.loadFile(file);
     });
 
     dropZone.addEventListener('dragover', (e) => {
       e.preventDefault();
       dropZone.classList.add('drag-over');
     });
-    dropZone.addEventListener('dragleave', () => {
-      dropZone.classList.remove('drag-over');
+    dropZone.addEventListener('dragleave', (e) => {
+      const next = e.relatedTarget as Node | null;
+      if (!next || !dropZone.contains(next)) {
+        dropZone.classList.remove('drag-over');
+      }
     });
     dropZone.addEventListener('drop', (e) => {
       e.preventDefault();
@@ -292,17 +300,26 @@ class LowPassEditor {
     const toggleSuggestedBtn = document.getElementById('toggle-suggested-btn') as HTMLButtonElement | null;
     const applySuggestedBtn = document.getElementById('apply-suggested-btn') as HTMLButtonElement | null;
     const clearSuggestedBtn = document.getElementById('clear-suggested-btn') as HTMLButtonElement | null;
-    const suggestPatternBtn = document.getElementById('suggest-pattern-btn') as HTMLButtonElement | null;
     suggestBtn?.addEventListener('click', () => { void this.generateSuggested(); });
     toggleSuggestedBtn?.addEventListener('click', () => this.toggleSuggested());
     applySuggestedBtn?.addEventListener('click', () => this.applySuggested());
     clearSuggestedBtn?.addEventListener('click', () => this.clearSuggested());
-    suggestPatternBtn?.addEventListener('click', () => this.generatePatternSuggested());
   }
 
   private setupKeyboardShortcuts(): void {
     document.addEventListener('keydown', (e) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      const target = e.target as HTMLElement | null;
+      const interactive =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLSelectElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLButtonElement ||
+        target instanceof HTMLAnchorElement ||
+        target?.isContentEditable === true;
+      if (interactive) return;
+
+      const infoOverlay = document.getElementById('info-overlay');
+      if (infoOverlay && !infoOverlay.hidden) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -394,11 +411,21 @@ class LowPassEditor {
 
   private setupInfoPopup(): void {
     const overlay = document.getElementById('info-overlay')!;
-    const open = () => { overlay.hidden = false; };
-    const close = () => { overlay.hidden = true; };
+    const trigger = document.getElementById('info-btn') as HTMLButtonElement;
+    const closeBtn = document.getElementById('info-close-btn') as HTMLButtonElement;
+    const open = () => {
+      overlay.hidden = false;
+      trigger.setAttribute('aria-expanded', 'true');
+      closeBtn.focus();
+    };
+    const close = () => {
+      overlay.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.focus();
+    };
 
-    document.getElementById('info-btn')!.addEventListener('click', open);
-    document.getElementById('info-close-btn')!.addEventListener('click', close);
+    trigger.addEventListener('click', open);
+    closeBtn.addEventListener('click', close);
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !overlay.hidden) close();
@@ -494,7 +521,10 @@ class LowPassEditor {
       await this.yieldToUI();
 
       document.getElementById('file-name')!.textContent = file.name;
+      document.getElementById('file-name')!.title = file.name;
       document.getElementById('clip-info')!.hidden = false;
+      const openAnotherBtn = document.getElementById('open-another-btn');
+      if (openAnotherBtn) openAnotherBtn.hidden = false;
       document.getElementById('drop-zone')!.hidden = true;
       document.getElementById('trim-content')!.hidden = false;
 
@@ -561,7 +591,9 @@ class LowPassEditor {
       this.mode = 'trim';
       const clipInfo = document.getElementById('clip-info');
       const trimContent = document.getElementById('trim-content');
+      const openAnotherBtn = document.getElementById('open-another-btn');
       if (clipInfo) clipInfo.hidden = true;
+      if (openAnotherBtn) openAnotherBtn.hidden = true;
       if (trimContent) trimContent.hidden = true;
       if (dropZone) dropZone.hidden = false;
       this.showModeScreen();
@@ -995,6 +1027,7 @@ class LowPassEditor {
   private updateMarkerDisplay(): void {
     const el = document.getElementById('marker-display') as HTMLElement;
     if (el) {
+      el.style.color = '';
       if (this.selectedMarkerId !== null) {
         const marker = this.markers.find(m => m.id === this.selectedMarkerId);
         if (marker) {
@@ -1039,13 +1072,14 @@ class LowPassEditor {
   private updateSuggestedButtons(): void {
     const toggleBtn = document.getElementById('toggle-suggested-btn') as HTMLButtonElement | null;
     const applyBtn = document.getElementById('apply-suggested-btn') as HTMLButtonElement | null;
+    const clearBtn = document.getElementById('clear-suggested-btn') as HTMLButtonElement | null;
+    const empty = this.suggestedMarkers.length === 0;
     if (toggleBtn) {
       toggleBtn.textContent = this.suggestedVisible ? 'Hide Suggested' : 'Show Suggested';
-      toggleBtn.disabled = this.suggestedMarkers.length === 0;
+      toggleBtn.disabled = empty;
     }
-    if (applyBtn) {
-      applyBtn.disabled = this.suggestedMarkers.length === 0;
-    }
+    if (applyBtn) applyBtn.disabled = empty;
+    if (clearBtn) clearBtn.disabled = empty;
   }
 
   private async generateSuggested(): Promise<void> {
@@ -1063,6 +1097,10 @@ class LowPassEditor {
     let times: number[];
     try {
       times = await detectDrumOnsetsSmart(buffer);
+    } catch (err) {
+      console.error('Beat detection failed:', err);
+      alert('Beat detection failed. Please try again.');
+      return;
     } finally {
       if (suggestBtn) {
         suggestBtn.disabled = previousDisabled;
@@ -1094,29 +1132,6 @@ class LowPassEditor {
           if (!collides) {
             sm.time = clamped;
             corrected++;
-          }
-        } else {
-          // Fallback: snap to pattern grid if available
-          const allTimes = [...this.markers, ...this.suggestedMarkers].map(m => m.time).sort((a, b) => a - b);
-          const pattern = findRepeatingPattern(allTimes, this.getTrimDuration());
-          if (pattern) {
-            const gridTimes = [...allTimes, ...extendPattern(allTimes, pattern, this.getTrimDuration(), allTimes)];
-            let bestGrid: number | null = null;
-            let bestGridDist = Infinity;
-            for (const gridTime of gridTimes) {
-              const d = Math.abs(gridTime - sm.time);
-              if (d < bestGridDist && d < pattern.tolerance) {
-                bestGridDist = d;
-                bestGrid = gridTime;
-              }
-            }
-            if (bestGrid !== null) {
-              const clamped = Math.max(0, Math.min(this.getTrimDuration(), bestGrid));
-              if (!this.markers.some(m => Math.abs(m.time - clamped) < 0.03)) {
-                sm.time = clamped;
-                corrected++;
-              }
-            }
           }
         }
       }
@@ -1150,46 +1165,6 @@ class LowPassEditor {
     this.pushMarkersHistory();
   }
 
-  private generatePatternSuggested(): void {
-    if (!this.trimmedBuffer) return;
-    if (this.markers.length < 2) {
-      alert('Place at least 2 yellow markers to detect a pattern (e.g., 2-3 beats).');
-      return;
-    }
-    const times = this.markers.map(m => m.time).sort((a, b) => a - b);
-    const duration = this.getTrimDuration();
-    const pattern = findRepeatingPattern(times, duration);
-    if (!pattern) {
-      alert('Could not find a repeating pattern. Try more evenly spaced markers.');
-      return;
-    }
-    const existingTimes = this.markers.map(m => m.time);
-    const extended = extendPattern(times, pattern, duration, existingTimes);
-    if (extended.length === 0) {
-      alert(`Pattern found: interval ${pattern.interval.toFixed(3)}s (confidence ${(pattern.confidence * 100).toFixed(0)}%), but no new markers to add. Try extending the trim or adding more markers.`);
-      return;
-    }
-    const newMarkers: Marker[] = extended.map(t => ({ id: this.nextMarkerId++, time: Math.max(0, Math.min(duration, t)) }));
-    // Merge with existing suggested, dedup 30ms
-    const merged = [...this.suggestedMarkers];
-    for (const nm of newMarkers) {
-      const exists = [...this.markers, ...merged].some(m => Math.abs(m.time - nm.time) < 0.03);
-      if (!exists) merged.push(nm);
-    }
-    merged.sort((a, b) => a.time - b.time);
-    this.suggestedMarkers = merged;
-    this.suggestedVisible = true;
-    this.selectedSuggestedMarkerId = null;
-    this.selectedMarkerId = null;
-    this.markerWaveform?.setSuggestedMarkers(this.suggestedMarkers);
-    this.markerWaveform?.setSuggestedVisible(true);
-    this.markerWaveform?.setSelectedMarker(null);
-    this.markerWaveform?.setSelectedSuggestedMarker(null);
-    this.updateMarkerDisplay();
-    this.updateSuggestedButtons();
-    console.log(`Pattern: interval ${pattern.interval.toFixed(3)}s confidence ${(pattern.confidence * 100).toFixed(0)}% tolerance ${pattern.tolerance.toFixed(3)}s extended ${extended.length} markers`);
-  }
-
   private toggleSuggested(): void {
     this.suggestedVisible = !this.suggestedVisible;
     this.markerWaveform?.setSuggestedVisible(this.suggestedVisible);
@@ -1215,6 +1190,7 @@ class LowPassEditor {
     this.updateMarkerDisplay();
     this.updateExportButtons();
     this.updateSuggestedButtons();
+    this.pushMarkersHistory();
   }
 
   private clearSuggested(): void {
@@ -1224,6 +1200,7 @@ class LowPassEditor {
     this.markerWaveform?.setSelectedSuggestedMarker(null);
     this.updateMarkerDisplay();
     this.updateSuggestedButtons();
+    this.pushMarkersHistory();
   }
 
   private moveSuggestedMarker(id: number, time: number): void {
@@ -1250,6 +1227,7 @@ class LowPassEditor {
     this.markerWaveform?.setSelectedSuggestedMarker(null);
     this.updateMarkerDisplay();
     this.updateSuggestedButtons();
+    this.pushMarkersHistory();
   }
 
   private onPointsChange(points: AutomationPoint[]): void {
