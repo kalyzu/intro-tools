@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MGMC</title>
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <script>
+    try {
+      document.documentElement.setAttribute('data-theme', localStorage.getItem('lowpass-theme') || 'dark');
+    } catch (e) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }
+  </script>
+  <style>
+    html { background: #0d1117; color-scheme: dark; }
+    html[data-theme="light"] { background: #f8fafc; color-scheme: light; }
+  </style>
+  <link rel="stylesheet" href="../src/style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="header">
+      <div class="header-left">
+        <img class="app-logo" src="../favicon.svg" alt="" width="20" height="20">
+        <h1 class="title">MGMC</h1>
+        <div id="step-indicator" class="step-indicator">
+          <span id="step-trim-ind" class="step active">1 &middot; Trim</span>
+          <span class="step-arrow">&#8250;</span>
+          <span id="step-filter-ind" class="step">2 &middot; Low-Pass</span>
+          <span class="step-arrow">&#8250;</span>
+          <span id="step-markers-ind" class="step">3 &middot; Keyframes</span>
+        </div>
+      </div>
+      <div class="header-right">
+        <div id="clip-info" class="clip-info" hidden>
+          <span id="file-name" class="file-name"></span>
+          <span id="trim-duration" class="trim-duration"></span>
+          <button id="open-another-btn" class="btn btn-small" title="Open a different audio file">Open…</button>
+        </div>
+        <button id="theme-toggle-btn" class="btn btn-icon" title="Toggle light / dark mode" aria-label="Toggle light / dark mode">
+          <img id="theme-icon" src="" alt="" width="16" height="16">
+        </button>
+        <button id="info-btn" class="btn btn-icon" title="About this project" aria-label="About this project" aria-haspopup="dialog" aria-expanded="false">
+          <span class="icon-info" aria-hidden="true">i</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="stage-label" class="stage-label">Step 1 of 3 &middot; Trim the clip range</div>
+
+    <div id="loading-indicator" class="loading-indicator" role="status" aria-live="polite" hidden>
+      <span class="loading-spinner" aria-hidden="true"></span>
+      <div class="loading-body">
+        <div class="loading-row">
+          <span id="loading-label">Loading audio…</span>
+          <span id="loading-percent" class="loading-percent" aria-hidden="true" hidden></span>
+        </div>
+        <div id="loading-progress" class="loading-progress" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+          <div id="loading-progress-fill" class="loading-progress-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="screen-trim" class="screen">
+      <div id="drop-zone" class="drop-zone">
+        <div class="drop-zone-content">
+          <div class="drop-icon">&#9835;</div>
+          <p class="drop-text">Drop an audio file here</p>
+          <button id="open-btn" class="btn btn-primary">Open Audio</button>
+          <p class="drop-subtext">or click "Open Audio"</p>
+          <p class="drop-formats">WAV, MP3, OGG, FLAC, AAC</p>
+        </div>
+        <input type="file" id="file-input" accept=".wav,.mp3,.ogg,.flac,.aac,audio/*" style="display: none;">
+      </div>
+
+      <div id="trim-content" class="editor-area" hidden>
+        <div class="waveform-section trim-waveform-section">
+          <div class="section-header">
+            <span class="section-label">Waveform &middot; Drag blue handles to choose the clip region</span>
+            <div class="zoom-controls">
+              <label class="control-label">Zoom</label>
+              <input id="zoom-slider" type="range" class="zoom-slider" min="0" max="100" value="0" step="1">
+              <button id="zoom-reset-btn" class="btn btn-small">Reset</button>
+            </div>
+          </div>
+          <canvas id="waveform-canvas" class="waveform-canvas"></canvas>
+        </div>
+
+        <div class="controls-bar">
+          <div class="controls-left">
+            <button id="trim-undo-btn" class="btn btn-small" disabled title="Undo (Ctrl+Z)">↩ Undo</button>
+            <button id="trim-redo-btn" class="btn btn-small" disabled title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
+          </div>
+          <div class="controls-center">
+            <span id="trim-time-display" class="time-display">0.00s</span>
+          </div>
+          <div class="controls-right">
+            <button id="trim-play-btn" class="btn btn-transport">&#9654; Play</button>
+            <button id="trim-stop-btn" class="btn btn-transport">&#9632; Stop</button>
+            <div class="step-bar">
+              <button id="continue-btn" class="btn btn-primary" disabled>Continue &#8594;</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="screen-filter" class="screen" hidden>
+      <div class="editor-area">
+        <div class="waveform-section ref-waveform-section">
+          <div class="section-header">
+            <span class="section-label">Trimmed Clip &middot; Play to preview the low-passed result</span>
+            <div class="zoom-controls">
+              <label class="control-label">Zoom</label>
+              <input id="filter-zoom-slider" type="range" class="zoom-slider" min="0" max="100" value="0" step="1">
+              <button id="filter-zoom-reset-btn" class="btn btn-small">Reset</button>
+            </div>
+          </div>
+          <canvas id="ref-waveform-canvas" class="waveform-canvas"></canvas>
+        </div>
+
+        <div class="automation-section filter-automation-section">
+          <div class="section-header">
+            <span class="section-label">Low-Pass Cutoff Automation &middot; drag points, click curve to bend, right-click to toggle linear</span>
+            <div class="lane-options">
+              <label class="control-label" for="slope-select">Slope</label>
+              <select id="slope-select" class="control-select">
+                <option value="12">12 dB/oct</option>
+                <option value="24" selected>24 dB/oct</option>
+                <option value="48">48 dB/oct</option>
+              </select>
+            </div>
+          </div>
+          <canvas id="automation-canvas" class="automation-canvas"></canvas>
+        </div>
+
+        <div class="automation-section volume-automation-section">
+          <div class="section-header">
+            <span class="section-label">Volume Automation &middot; drag points, click curve to bend, right-click to toggle linear</span>
+          </div>
+          <canvas id="volume-canvas" class="automation-canvas"></canvas>
+        </div>
+
+        <div class="automation-section reverb-automation-section">
+          <div class="section-header">
+            <span class="section-label">Reverb Mix Automation &middot; drag points, click curve to bend, right-click to toggle linear</span>
+            <div class="lane-options">
+              <label class="control-label" for="reverb-decay">Decay</label>
+              <select id="reverb-decay" class="control-select">
+                <option value="0.8">Short (0.8 s)</option>
+                <option value="1.8" selected>Medium (1.8 s)</option>
+                <option value="3.2">Long (3.2 s)</option>
+              </select>
+            </div>
+          </div>
+          <canvas id="reverb-canvas" class="automation-canvas"></canvas>
+        </div>
+
+        <div class="controls-bar">
+          <div class="controls-left">
+            <button id="filter-undo-btn" class="btn btn-small" disabled title="Undo (Ctrl+Z)">↩ Undo</button>
+            <button id="filter-redo-btn" class="btn btn-small" disabled title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
+          </div>
+
+          <div class="controls-center">
+            <span id="filter-time-display" class="time-display">0.00s</span>
+          </div>
+
+          <div class="controls-right">
+            <button id="back-btn" class="btn">&#8592; Trim</button>
+            <button id="filter-play-btn" class="btn btn-transport">&#9654; Play</button>
+            <button id="filter-stop-btn" class="btn btn-transport">&#9632; Stop</button>
+            <div class="step-bar">
+              <button id="filter-continue-btn" class="btn btn-primary">Continue &#8594;</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="screen-markers" class="screen" hidden>
+      <div class="editor-area">
+        <div class="export-panel">
+          <div class="export-panel-left">
+            <div class="export-panel-header">
+              <span class="section-label">Export</span>
+              <span class="export-hint">The filtered clip is exported as an MP3 (192 kbps). Markers are written to a separate <code>.txt</code> file and are not embedded in the audio.</span>
+            </div>
+
+            <div class="export-info-grid">
+              <div class="info-item">
+                <span class="info-label">Duration</span>
+                <span id="export-duration" class="info-value">&mdash;</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">Sample rate</span>
+                <span id="export-samplerate" class="info-value">&mdash;</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">Channels</span>
+                <span id="export-channels" class="info-value">&mdash;</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">Format</span>
+                <span class="info-value">MP3 &middot; 192 kbps</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">Low-pass slope</span>
+                <span id="export-slope" class="info-value">&mdash;</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">Reverb</span>
+                <span id="export-reverb" class="info-value">&mdash;</span>
+              </div>
+            </div>
+
+            <div class="export-actions">
+              <button id="export-audio-btn" class="btn btn-export">Export MP3</button>
+              <button id="export-timestamps-btn" class="btn btn-export-secondary" disabled>Export Timestamps</button>
+            </div>
+          </div>
+          <div id="beat-display" class="beat-display">
+            <div class="beat-display-header">
+              <span class="beat-display-title">Beat Indicator</span>
+              <span class="beat-display-desc">Flashes when playhead hits a marker — visual metronome for marker sync</span>
+            </div>
+            <div id="beat-display-light" class="beat-display-light" aria-label="Beat indicator"></div>
+            <div id="beat-display-label" class="beat-display-label">—</div>
+          </div>
+        </div>
+
+        <div class="waveform-section marker-waveform-section">
+          <div class="section-header">
+            <span class="section-label">Beat Markers &middot; Double-click or press A to place &middot; Drag to align &middot; Delete to remove &middot; Scroll to zoom</span>
+            <div class="zoom-controls">
+              <label class="control-label">Zoom</label>
+              <input id="marker-zoom-slider" type="range" class="zoom-slider" min="0" max="100" value="0" step="1">
+              <button id="marker-zoom-reset-btn" class="btn btn-small">Reset</button>
+            </div>
+          </div>
+          <div class="suggested-controls">
+            <button id="suggest-btn" class="btn btn-small btn-success">Suggest Beats</button>
+            <button id="toggle-suggested-btn" class="btn btn-small" disabled>Hide Suggested</button>
+            <button id="apply-suggested-btn" class="btn btn-small btn-primary" disabled>Apply Suggestions</button>
+            <button id="clear-suggested-btn" class="btn btn-small" disabled>Clear Suggested</button>
+            <span class="suggested-hint">Green diamonds = suggested beats (editable)</span>
+          </div>
+          <canvas id="marker-canvas" class="waveform-canvas"></canvas>
+        </div>
+
+        <div class="controls-bar">
+          <div class="controls-left">
+            <span id="marker-display" class="marker-display" hidden></span>
+            <button id="markers-undo-btn" class="btn btn-small" disabled title="Undo (Ctrl+Z)">↩ Undo</button>
+            <button id="markers-redo-btn" class="btn btn-small" disabled title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
+          </div>
+          <div class="controls-center">
+            <span id="marker-time-display" class="time-display">0.00s</span>
+          </div>
+          <div class="controls-right">
+            <button id="marker-back-btn" class="btn">&#8592; Filter</button>
+            <button id="marker-play-btn" class="btn btn-transport">&#9654; Play</button>
+            <button id="marker-stop-btn" class="btn btn-transport">&#9632; Stop</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="info-overlay" class="info-overlay" hidden>
+    <div class="info-popup" role="dialog" aria-modal="true" aria-labelledby="info-popup-title">
+      <div class="info-popup-header">
+        <h2 id="info-popup-title" class="info-popup-title">About MGMC</h2>
+        <button id="info-close-btn" class="btn btn-icon" aria-label="Close info popup">&#10005;</button>
+      </div>
+      <div class="info-popup-body">
+        <p class="info-text">
+          Motion Graphics Music Cutter (MGMC) is a small in-browser tool to cut music for motion graphics. It runs entirely locally — your audio never leaves your machine.
+        </p>
+        <p class="info-text">
+          <strong>How it works:</strong> import an audio file, trim the region you want, shape the lowpass cutoff envelope (drag points, bend the curve, right-click a point to toggle linear), place beat markers, then export the clip as an MP3 and the timestamp list.
+        </p>
+        <p class="info-text">
+          <strong>Controls:</strong>
+          <kbd>Space</kbd> play / pause &middot;
+          <kbd>A</kbd> place a marker &middot;
+          <kbd>Del</kbd> remove the selected marker &middot;
+          <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Shift+Z</kbd> undo / redo &middot;
+          scroll to zoom &middot;
+          <kbd>Shift</kbd>+scroll to pan.
+        </p>
+        <p class="info-text">
+          Check out the <a href="https://github.com/kalyzu/intro-tools" class="info-link" target="_blank" rel="noopener noreferrer">project repo</a>!
+        </p>
+        <p class="info-text">
+          Icons by <a href="https://icons8.com" class="info-link">Icons8</a>.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="../src/app.ts"></script>
+</body>
+</html>

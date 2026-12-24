@@ -85,7 +85,8 @@ async function runModel(buffer: AudioBuffer, options: OnsetOptions): Promise<num
   // Default (0.25) -> 0.54; higher sensitivity lowers the threshold.
   const threshold = Math.max(0.05, Math.min(0.9, 0.70 - sensitivity * 0.64));
   const samples = bufferToModelInput(buffer);
-  const modelUrl = new URL('./models/adtof_frame_rnn.onnx', document.baseURI).href;
+  // The MGMC page lives under /mgmc/, while public assets are at the site root.
+  const modelUrl = new URL('../models/adtof_frame_rnn.onnx', document.baseURI).href;
 
   const w = getWorker();
   const id = nextRequestId++;

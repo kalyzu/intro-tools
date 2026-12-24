@@ -49,7 +49,7 @@ Contribution is welcome in the form of issues and pull requests.
 
 ```bash
 npm install
-npm run dev      # Development server at http://localhost:5173
+npm run dev      # Development server at http://localhost:5173 (MGMC at /mgmc/)
 npm run build    # Production build in dist/
 ```
 
