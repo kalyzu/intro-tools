@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { booleanPathData, dividePathData } from '../../src/3d-text-maker/geometry/boolean';
 import { strokePathToPathData } from '../../src/3d-text-maker/geometry/stroke';
-import { cleanExtrudePath, extrudeBetweenPaths } from '../../src/3d-text-maker/geometry/extrude';
+import {
+  chooseExtrudeKeepPath,
+  cleanExtrudePath,
+  extrudeBetweenPaths,
+  unionExtrudeWithPaths,
+} from '../../src/3d-text-maker/geometry/extrude';
 import {
   createEnvelopeGrid,
   createEnvelopeSideMapper,
@@ -183,6 +188,39 @@ describe('extrude between paths', () => {
     expect(cleanBounds.maxX).toBeCloseTo(rawBounds.maxX, 1);
     expect(cleanBounds.minY).toBeCloseTo(rawBounds.minY, 1);
     expect(cleanBounds.maxY).toBeCloseTo(rawBounds.maxY, 1);
+  });
+
+  it('unions both source paths onto the extrusion silhouette', () => {
+    const raw = extrudeBetweenPaths(a, b, { mode: 'curves' });
+    const cleaned = cleanExtrudePath(raw);
+    const united = unionExtrudeWithPaths(
+      cleaned.path,
+      cleaned.fillRule,
+      a,
+      'nonzero',
+      b,
+      'nonzero',
+    );
+    const bounds = getPathBounds(united.path)!;
+    expect(bounds.minX).toBeCloseTo(0, 1);
+    expect(bounds.minY).toBeCloseTo(0, 1);
+    expect(bounds.maxX).toBeCloseTo(140, 1);
+    expect(bounds.maxY).toBeCloseTo(130, 1);
+    expect(pointInPathData(united.path, { x: 20, y: 15 }, united.fillRule)).toBe(true);
+    expect(pointInPathData(united.path, { x: 60, y: 45 }, united.fillRule)).toBe(true);
+    expect(pointInPathData(united.path, { x: 120, y: 115 }, united.fillRule)).toBe(true);
+  });
+
+  it('keeps the larger path, breaking size ties towards the higher path', () => {
+    const small = createRectPath(0, 0, 10, 10);
+    const large = createRectPath(0, 0, 20, 20);
+    expect(chooseExtrudeKeepPath([small, large])).toEqual({ keepIndex: 1, dropIndex: 0 });
+    expect(chooseExtrudeKeepPath([large, small])).toEqual({ keepIndex: 0, dropIndex: 1 });
+
+    const higher = createRectPath(0, 0, 20, 20);
+    const lower = createRectPath(0, 30, 20, 20);
+    expect(chooseExtrudeKeepPath([lower, higher])).toEqual({ keepIndex: 1, dropIndex: 0 });
+    expect(chooseExtrudeKeepPath([higher, lower])).toEqual({ keepIndex: 0, dropIndex: 1 });
   });
 });
 

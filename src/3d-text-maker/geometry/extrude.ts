@@ -1,6 +1,6 @@
 import type { PathData, SubPath } from '../model';
 import { booleanPathData } from './boolean';
-import { copyPoint, makePoint, splitSubpaths } from './path';
+import { copyPoint, getPathBounds, makePoint, pathAreaAbs, splitSubpaths } from './path';
 
 export type ExtrudeMode = 'lines' | 'polygons' | 'curves';
 
@@ -117,4 +117,51 @@ export function cleanExtrudePath(path: PathData): {
   const unioned = booleanPathData(pieces, 'union');
   if (unioned && unioned.path.length > 0) return unioned;
   return { path, fillRule: 'nonzero' };
+}
+
+/**
+ * Unions copies of both source paths onto a closed extrusion so the body and
+ * its end caps become a single silhouette.
+ */
+export function unionExtrudeWithPaths(
+  extrusion: PathData,
+  extrusionFillRule: 'nonzero' | 'evenodd',
+  startPath: PathData,
+  startFillRule: 'nonzero' | 'evenodd',
+  endPath: PathData,
+  endFillRule: 'nonzero' | 'evenodd',
+): { path: PathData; fillRule: 'nonzero' | 'evenodd' } {
+  const unioned = booleanPathData(
+    [
+      { path: extrusion, fillRule: extrusionFillRule },
+      { path: startPath, fillRule: startFillRule },
+      { path: endPath, fillRule: endFillRule },
+    ],
+    'union',
+  );
+  if (unioned && unioned.path.length > 0) return unioned;
+  return { path: extrusion, fillRule: extrusionFillRule };
+}
+
+/**
+ * Picks the larger of the two extrude source paths; equal-size paths fall back
+ * to the higher one (smaller y in screen coordinates).
+ */
+export function chooseExtrudeKeepPath(paths: [PathData, PathData]): {
+  keepIndex: 0 | 1;
+  dropIndex: 0 | 1;
+} {
+  const areas = [pathAreaAbs(paths[0]), pathAreaAbs(paths[1])];
+  if (Math.abs(areas[0] - areas[1]) > 1e-9) {
+    return areas[0] > areas[1]
+      ? { keepIndex: 0, dropIndex: 1 }
+      : { keepIndex: 1, dropIndex: 0 };
+  }
+  const centerY = paths.map((path) => {
+    const bounds = getPathBounds(path);
+    return bounds ? (bounds.minY + bounds.maxY) / 2 : 0;
+  });
+  return centerY[0] <= centerY[1]
+    ? { keepIndex: 0, dropIndex: 1 }
+    : { keepIndex: 1, dropIndex: 0 };
 }

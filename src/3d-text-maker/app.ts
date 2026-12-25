@@ -72,7 +72,13 @@ import {
 } from './geometry/bounds';
 import { booleanPathData, dividePathData, type BooleanOperation } from './geometry/boolean';
 import { strokePathToPathData } from './geometry/stroke';
-import { cleanExtrudePath, extrudeBetweenPaths, type ExtrudeMode } from './geometry/extrude';
+import {
+  chooseExtrudeKeepPath,
+  cleanExtrudePath,
+  extrudeBetweenPaths,
+  unionExtrudeWithPaths,
+  type ExtrudeMode,
+} from './geometry/extrude';
 import {
   createEnvelopeSides,
   createPerspectiveQuad,
@@ -2850,9 +2856,25 @@ class TextMakerApp {
       result = cleaned.path;
       fillRule = cleaned.fillRule;
     }
-    const endLoc = locateObject(this.doc, end.id);
-    if (!endLoc) return;
     const linesMode = this.extrudeMode === 'lines';
+    if (!linesMode) {
+      const unioned = unionExtrudeWithPaths(
+        result,
+        fillRule,
+        worldStart,
+        start.fillRule,
+        worldEnd,
+        end.fillRule,
+      );
+      result = unioned.path;
+      fillRule = unioned.fillRule;
+    }
+    const { keepIndex, dropIndex } = chooseExtrudeKeepPath([worldStart, worldEnd]);
+    const keepPath = paths[keepIndex];
+    const dropPath = paths[dropIndex];
+    removeObject(this.doc, dropPath.id);
+    const keepLoc = locateObject(this.doc, keepPath.id);
+    if (!keepLoc) return;
     const obj = createPathObject(result, {
       id: newId('path'),
       transform: identity(),
@@ -2865,8 +2887,9 @@ class TextMakerApp {
       fillRule,
       name: `Extrude (${this.extrudeMode})`,
     });
-    endLoc.layer.objects.splice(endLoc.objectIndex + 1, 0, obj);
-    this.doc.activeLayerId = endLoc.layer.id;
+    // Insert directly below the kept path so it stays on top of the extrusion.
+    keepLoc.layer.objects.splice(keepLoc.objectIndex, 0, obj);
+    this.doc.activeLayerId = keepLoc.layer.id;
     this.selection = new Set([obj.id]);
     this.nodeState = { objectId: null, selected: new Set() };
     this.activeTool = 'select';
