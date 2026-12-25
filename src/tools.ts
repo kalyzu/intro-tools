@@ -16,4 +16,12 @@ export const tools: Tool[] = [
     icon: './favicon.svg',
     accent: '#4fc3f7',
   },
+  {
+    id: 'text-maker',
+    name: '3D Text Maker',
+    description: 'Vector editor for intro text — paths, editable text, HSV fills, gradients, blur, warps, extrusion, and bitmap glow.',
+    href: './3d-text-maker/',
+    icon: './3d-text-maker.svg',
+    accent: '#4bbc51',
+  },
 ];

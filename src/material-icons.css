@@ -1,0 +1,83 @@
+.mi {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask-image: var(--mi);
+  mask-image: var(--mi);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  vertical-align: -0.125em;
+  pointer-events: none;
+}
+.mi-add { --mi: url('./material-icons/add.svg'); }
+.mi-align_horizontal_center { --mi: url('./material-icons/align_horizontal_center.svg'); }
+.mi-align_horizontal_left { --mi: url('./material-icons/align_horizontal_left.svg'); }
+.mi-align_horizontal_right { --mi: url('./material-icons/align_horizontal_right.svg'); }
+.mi-align_vertical_bottom { --mi: url('./material-icons/align_vertical_bottom.svg'); }
+.mi-align_vertical_center { --mi: url('./material-icons/align_vertical_center.svg'); }
+.mi-align_vertical_top { --mi: url('./material-icons/align_vertical_top.svg'); }
+.mi-arrow_back { --mi: url('./material-icons/arrow_back.svg'); }
+.mi-arrow_downward { --mi: url('./material-icons/arrow_downward.svg'); }
+.mi-arrow_upward { --mi: url('./material-icons/arrow_upward.svg'); }
+.mi-blur_on { --mi: url('./material-icons/blur_on.svg'); }
+.mi-call_split { --mi: url('./material-icons/call_split.svg'); }
+.mi-circle { --mi: url('./material-icons/circle.svg'); }
+.mi-close { --mi: url('./material-icons/close.svg'); }
+.mi-crop_square { --mi: url('./material-icons/crop_square.svg'); }
+.mi-dark_mode { --mi: url('./material-icons/dark_mode.svg'); }
+.mi-delete { --mi: url('./material-icons/delete.svg'); }
+.mi-difference { --mi: url('./material-icons/difference.svg'); }
+.mi-download { --mi: url('./material-icons/download.svg'); }
+.mi-folder_open { --mi: url('./material-icons/folder_open.svg'); }
+.mi-font_download { --mi: url('./material-icons/font_download.svg'); }
+.mi-gesture { --mi: url('./material-icons/gesture.svg'); }
+.mi-hexagon { --mi: url('./material-icons/hexagon.svg'); }
+.mi-history { --mi: url('./material-icons/history.svg'); }
+.mi-home { --mi: url('./material-icons/home.svg'); }
+.mi-image { --mi: url('./material-icons/image.svg'); }
+.mi-info { --mi: url('./material-icons/info.svg'); }
+.mi-join_inner { --mi: url('./material-icons/join_inner.svg'); }
+.mi-join { --mi: url('./material-icons/join.svg'); }
+.mi-layers_clear { --mi: url('./material-icons/layers_clear.svg'); }
+.mi-layers { --mi: url('./material-icons/layers.svg'); }
+.mi-light_mode { --mi: url('./material-icons/light_mode.svg'); }
+.mi-line_weight { --mi: url('./material-icons/line_weight.svg'); }
+.mi-lock_open { --mi: url('./material-icons/lock_open.svg'); }
+.mi-lock { --mi: url('./material-icons/lock.svg'); }
+.mi-masks { --mi: url('./material-icons/masks.svg'); }
+.mi-merge { --mi: url('./material-icons/merge.svg'); }
+.mi-music_note { --mi: url('./material-icons/music_note.svg'); }
+.mi-near_me { --mi: url('./material-icons/near_me.svg'); }
+.mi-note_add { --mi: url('./material-icons/note_add.svg'); }
+.mi-pan_tool { --mi: url('./material-icons/pan_tool.svg'); }
+.mi-pause { --mi: url('./material-icons/pause.svg'); }
+.mi-play_arrow { --mi: url('./material-icons/play_arrow.svg'); }
+.mi-polyline { --mi: url('./material-icons/polyline.svg'); }
+.mi-redo { --mi: url('./material-icons/redo.svg'); }
+.mi-settings { --mi: url('./material-icons/settings.svg'); }
+.mi-stop { --mi: url('./material-icons/stop.svg'); }
+.mi-timeline { --mi: url('./material-icons/timeline.svg'); }
+.mi-title { --mi: url('./material-icons/title.svg'); }
+.mi-transform { --mi: url('./material-icons/transform.svg'); }
+.mi-tune { --mi: url('./material-icons/tune.svg'); }
+.mi-undo { --mi: url('./material-icons/undo.svg'); }
+.mi-upload_file { --mi: url('./material-icons/upload_file.svg'); }
+.mi-view_in_ar { --mi: url('./material-icons/view_in_ar.svg'); }
+.mi-visibility_off { --mi: url('./material-icons/visibility_off.svg'); }
+.mi-visibility { --mi: url('./material-icons/visibility.svg'); }
+.mi-warning { --mi: url('./material-icons/warning.svg'); }
+.mi-waves { --mi: url('./material-icons/waves.svg'); }
+.mi-check { --mi: url('./material-icons/check.svg'); }
+.mi-content_copy { --mi: url('./material-icons/content_copy.svg'); }
+.mi-content_cut { --mi: url('./material-icons/content_cut.svg'); }
+.mi-content_paste { --mi: url('./material-icons/content_paste.svg'); }
+.mi-select_all { --mi: url('./material-icons/select_all.svg'); }
+.mi-horizontal_split { --mi: url('./material-icons/horizontal_split.svg'); }
+.mi-search { --mi: url('./material-icons/search.svg'); }
+.mi-text_fields { --mi: url('./material-icons/text_fields.svg'); }

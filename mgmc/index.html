@@ -16,12 +16,16 @@
     html { background: #0d1117; color-scheme: dark; }
     html[data-theme="light"] { background: #f8fafc; color-scheme: light; }
   </style>
+  <link rel="stylesheet" href="../src/material-icons.css">
   <link rel="stylesheet" href="../src/style.css">
 </head>
 <body>
   <div id="app">
     <header class="header">
       <div class="header-left">
+        <a id="home-link" class="btn btn-icon nav-back" href="../" title="Back to Intro Tools" aria-label="Back to Intro Tools">
+          <span class="mi mi-home" aria-hidden="true"></span>
+        </a>
         <img class="app-logo" src="../favicon.svg" alt="" width="20" height="20">
         <h1 class="title">MGMC</h1>
         <div id="step-indicator" class="step-indicator">
@@ -36,13 +40,13 @@
         <div id="clip-info" class="clip-info" hidden>
           <span id="file-name" class="file-name"></span>
           <span id="trim-duration" class="trim-duration"></span>
-          <button id="open-another-btn" class="btn btn-small" title="Open a different audio file">Open…</button>
+          <button id="open-another-btn" class="btn btn-small" title="Open a different audio file"><span class="mi mi-folder_open" aria-hidden="true"></span> Open…</button>
         </div>
         <button id="theme-toggle-btn" class="btn btn-icon" title="Toggle light / dark mode" aria-label="Toggle light / dark mode">
-          <img id="theme-icon" src="" alt="" width="16" height="16">
+          <span id="theme-icon" class="mi mi-dark_mode" aria-hidden="true"></span>
         </button>
         <button id="info-btn" class="btn btn-icon" title="About this project" aria-label="About this project" aria-haspopup="dialog" aria-expanded="false">
-          <span class="icon-info" aria-hidden="true">i</span>
+          <span class="mi mi-info" aria-hidden="true"></span>
         </button>
       </div>
     </header>
@@ -65,7 +69,7 @@
     <div id="screen-trim" class="screen">
       <div id="drop-zone" class="drop-zone">
         <div class="drop-zone-content">
-          <div class="drop-icon">&#9835;</div>
+          <div class="drop-icon"><span class="mi mi-music_note" aria-hidden="true"></span></div>
           <p class="drop-text">Drop an audio file here</p>
           <button id="open-btn" class="btn btn-primary">Open Audio</button>
           <p class="drop-subtext">or click "Open Audio"</p>
@@ -89,15 +93,15 @@
 
         <div class="controls-bar">
           <div class="controls-left">
-            <button id="trim-undo-btn" class="btn btn-small" disabled title="Undo (Ctrl+Z)">↩ Undo</button>
-            <button id="trim-redo-btn" class="btn btn-small" disabled title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
+            <button id="trim-undo-btn" class="btn btn-small" disabled title="Undo (Ctrl+Z)"><span class="mi mi-undo" aria-hidden="true"></span> Undo</button>
+            <button id="trim-redo-btn" class="btn btn-small" disabled title="Redo (Ctrl+Shift+Z)"><span class="mi mi-redo" aria-hidden="true"></span> Redo</button>
           </div>
           <div class="controls-center">
             <span id="trim-time-display" class="time-display">0.00s</span>
           </div>
           <div class="controls-right">
-            <button id="trim-play-btn" class="btn btn-transport">&#9654; Play</button>
-            <button id="trim-stop-btn" class="btn btn-transport">&#9632; Stop</button>
+            <button id="trim-play-btn" class="btn btn-transport"><span class="mi mi-play_arrow" aria-hidden="true"></span> Play</button>
+            <button id="trim-stop-btn" class="btn btn-transport"><span class="mi mi-stop" aria-hidden="true"></span> Stop</button>
             <div class="step-bar">
               <button id="continue-btn" class="btn btn-primary" disabled>Continue &#8594;</button>
             </div>
@@ -159,8 +163,8 @@
 
         <div class="controls-bar">
           <div class="controls-left">
-            <button id="filter-undo-btn" class="btn btn-small" disabled title="Undo (Ctrl+Z)">↩ Undo</button>
-            <button id="filter-redo-btn" class="btn btn-small" disabled title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
+            <button id="filter-undo-btn" class="btn btn-small" disabled title="Undo (Ctrl+Z)"><span class="mi mi-undo" aria-hidden="true"></span> Undo</button>
+            <button id="filter-redo-btn" class="btn btn-small" disabled title="Redo (Ctrl+Shift+Z)"><span class="mi mi-redo" aria-hidden="true"></span> Redo</button>
           </div>
 
           <div class="controls-center">
@@ -169,8 +173,8 @@
 
           <div class="controls-right">
             <button id="back-btn" class="btn">&#8592; Trim</button>
-            <button id="filter-play-btn" class="btn btn-transport">&#9654; Play</button>
-            <button id="filter-stop-btn" class="btn btn-transport">&#9632; Stop</button>
+            <button id="filter-play-btn" class="btn btn-transport"><span class="mi mi-play_arrow" aria-hidden="true"></span> Play</button>
+            <button id="filter-stop-btn" class="btn btn-transport"><span class="mi mi-stop" aria-hidden="true"></span> Stop</button>
             <div class="step-bar">
               <button id="filter-continue-btn" class="btn btn-primary">Continue &#8594;</button>
             </div>
@@ -252,16 +256,16 @@
         <div class="controls-bar">
           <div class="controls-left">
             <span id="marker-display" class="marker-display" hidden></span>
-            <button id="markers-undo-btn" class="btn btn-small" disabled title="Undo (Ctrl+Z)">↩ Undo</button>
-            <button id="markers-redo-btn" class="btn btn-small" disabled title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
+            <button id="markers-undo-btn" class="btn btn-small" disabled title="Undo (Ctrl+Z)"><span class="mi mi-undo" aria-hidden="true"></span> Undo</button>
+            <button id="markers-redo-btn" class="btn btn-small" disabled title="Redo (Ctrl+Shift+Z)"><span class="mi mi-redo" aria-hidden="true"></span> Redo</button>
           </div>
           <div class="controls-center">
             <span id="marker-time-display" class="time-display">0.00s</span>
           </div>
           <div class="controls-right">
             <button id="marker-back-btn" class="btn">&#8592; Filter</button>
-            <button id="marker-play-btn" class="btn btn-transport">&#9654; Play</button>
-            <button id="marker-stop-btn" class="btn btn-transport">&#9632; Stop</button>
+            <button id="marker-play-btn" class="btn btn-transport"><span class="mi mi-play_arrow" aria-hidden="true"></span> Play</button>
+            <button id="marker-stop-btn" class="btn btn-transport"><span class="mi mi-stop" aria-hidden="true"></span> Stop</button>
           </div>
         </div>
       </div>
@@ -294,8 +298,24 @@
           Check out the <a href="https://github.com/kalyzu/intro-tools" class="info-link" target="_blank" rel="noopener noreferrer">project repo</a>!
         </p>
         <p class="info-text">
-          Icons by <a href="https://icons8.com" class="info-link">Icons8</a>.
+          Icons by Material Symbols (Apache 2.0) and <a href="https://icons8.com" class="info-link">Icons8</a>.
         </p>
+      </div>
+    </div>
+  </div>
+
+  <div id="leave-modal" class="info-overlay" hidden>
+    <div class="info-popup leave-popup" role="dialog" aria-modal="true" aria-labelledby="leave-popup-title">
+      <div class="info-popup-header">
+        <h2 id="leave-popup-title" class="info-popup-title">Leave without saving?</h2>
+        <button id="leave-close-btn" class="btn btn-icon" aria-label="Close"><span class="mi mi-close" aria-hidden="true"></span></button>
+      </div>
+      <div class="info-popup-body">
+        <p class="info-text">You have unsaved changes in this audio project. If you go back to Intro Tools now, your changes will be lost.</p>
+        <div class="leave-actions">
+          <button id="leave-stay-btn" class="btn">Stay</button>
+          <a id="leave-confirm-link" class="btn btn-danger" href="../">Leave page</a>
+        </div>
       </div>
     </div>
   </div>

@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Text Maker</title>
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" type="image/svg+xml" href="../3d-text-maker.svg">
+  <style>
+    html { background: #0b0d10; color-scheme: dark; }
+  </style>
+  <link rel="stylesheet" href="../src/material-icons.css">
+  <link rel="stylesheet" href="../src/3d-text-maker/style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <a id="home-link" class="btn btn-icon nav-home" href="../" title="Back to Intro Tools" aria-label="Back to Intro Tools">
+          <span class="mi mi-home" aria-hidden="true"></span>
+        </a>
+        <div class="brand">
+          <img src="../3d-text-maker.svg" width="28" height="28" alt="">
+          <div class="brand-text">
+            <h1>3D Text Maker</h1>
+            <span>SVG editor for intro text</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="new-doc-btn" class="btn btn-ghost" title="Start a new document">
+          <span class="mi mi-note_add" aria-hidden="true"></span><span>New</span>
+        </button>
+        <button id="import-btn" class="btn btn-ghost" title="Import an SVG, PNG or JPEG image">
+          <span class="mi mi-upload_file" aria-hidden="true"></span><span>Import…</span>
+        </button>
+        <span class="topbar-sep"></span>
+        <button id="undo-btn" class="btn btn-icon" title="Undo (Ctrl+Z)" aria-label="Undo">
+          <span class="mi mi-undo" aria-hidden="true"></span>
+        </button>
+        <button id="redo-btn" class="btn btn-icon" title="Redo (Ctrl+Shift+Z / Ctrl+Y)" aria-label="Redo">
+          <span class="mi mi-redo" aria-hidden="true"></span>
+        </button>
+        <span class="topbar-sep"></span>
+        <button id="load-fonts-btn" class="btn btn-ghost" title="Load installed system fonts (Chrome / Edge)">
+          <span class="mi mi-font_download" aria-hidden="true"></span><span>Fonts</span>
+        </button>
+        <button id="export-svg-btn" class="btn btn-primary" title="Export the page as SVG">
+          <span class="mi mi-download" aria-hidden="true"></span><span>Export SVG</span>
+        </button>
+        <button id="export-png-btn" class="btn" title="Export the page as PNG">
+          <span class="mi mi-image" aria-hidden="true"></span><span>Export PNG</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="toolbar" id="toolbar" aria-label="Tools">
+        <button class="tool-btn active" data-tool="select" title="Select / Move (V)">
+          <span class="mi mi-near_me" aria-hidden="true"></span>
+          <span class="tool-label">Select</span>
+          <kbd class="tool-key">V</kbd>
+        </button>
+        <button class="tool-btn" data-tool="node" title="Edit Nodes (N)">
+          <span class="mi mi-timeline" aria-hidden="true"></span>
+          <span class="tool-label">Nodes</span>
+          <kbd class="tool-key">N</kbd>
+        </button>
+        <button class="tool-btn" data-tool="pan" title="Pan (H) — also Space+drag or middle mouse">
+          <span class="mi mi-pan_tool" aria-hidden="true"></span>
+          <span class="tool-label">Pan</span>
+          <kbd class="tool-key">H</kbd>
+        </button>
+        <div class="toolbar-sep"></div>
+        <button class="tool-btn" data-tool="rect" title="Rectangle (R)">
+          <span class="mi mi-crop_square" aria-hidden="true"></span>
+          <span class="tool-label">Rect</span>
+          <kbd class="tool-key">R</kbd>
+        </button>
+        <button class="tool-btn" data-tool="ellipse" title="Ellipse (E)">
+          <span class="mi mi-circle" aria-hidden="true"></span>
+          <span class="tool-label">Ellipse</span>
+          <kbd class="tool-key">E</kbd>
+        </button>
+        <button class="tool-btn" data-tool="polygon" title="Polygon (P)">
+          <span class="mi mi-hexagon" aria-hidden="true"></span>
+          <span class="tool-label">Polygon</span>
+          <kbd class="tool-key">P</kbd>
+        </button>
+        <button class="tool-btn" data-tool="text" title="Text (T)">
+          <span class="mi mi-title" aria-hidden="true"></span>
+          <span class="tool-label">Text</span>
+          <kbd class="tool-key">T</kbd>
+        </button>
+        <div class="toolbar-sep"></div>
+        <button class="tool-btn" data-tool="extrude" title="Extrude Between Paths (X)">
+          <span class="mi mi-view_in_ar" aria-hidden="true"></span>
+          <span class="tool-label">Extrude</span>
+          <kbd class="tool-key">X</kbd>
+        </button>
+        <button class="tool-btn" data-tool="glow" title="Radial Glow (G)">
+          <span class="mi mi-blur_on" aria-hidden="true"></span>
+          <span class="tool-label">Glow</span>
+          <kbd class="tool-key">G</kbd>
+        </button>
+        <div class="toolbar-sep"></div>
+        <button class="tool-btn" data-tool="envelope" title="Envelope Deformation (W)">
+          <span class="mi mi-waves" aria-hidden="true"></span>
+          <span class="tool-label">Envelope</span>
+          <kbd class="tool-key">W</kbd>
+        </button>
+        <button class="tool-btn" data-tool="perspective" title="Perspective (C)">
+          <span class="mi mi-transform" aria-hidden="true"></span>
+          <span class="tool-label">Perspective</span>
+          <kbd class="tool-key">C</kbd>
+        </button>
+      </aside>
+
+      <main class="canvas-column">
+        <div class="viewport-wrap">
+          <div id="tool-options" class="tool-options"></div>
+          <div id="viewport" class="viewport">
+            <svg id="scene" class="scene" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg>
+            <canvas id="overlay" class="overlay"></canvas>
+          </div>
+        </div>
+        <footer class="statusbar">
+          <div class="status-left">
+            <span id="status-tool">Select</span>
+            <span class="status-dot">·</span>
+            <span id="cursor-coords">0, 0</span>
+          </div>
+          <div class="status-hint" id="status-hint"></div>
+          <div class="status-right zoom-controls">
+            <button id="zoom-out-btn" class="btn btn-small" title="Zoom out">−</button>
+            <span id="zoom-label">100%</span>
+            <button id="zoom-in-btn" class="btn btn-small" title="Zoom in">+</button>
+            <button id="zoom-fit-btn" class="btn btn-small" title="Fit page to view">Fit</button>
+            <button id="zoom-100-btn" class="btn btn-small" title="Zoom to 100%">100%</button>
+          </div>
+        </footer>
+      </main>
+
+      <aside class="sidebar">
+        <div class="sidebar-tabs" role="tablist" aria-label="Sidebar sections">
+          <button class="sidebar-tab active" data-tab="design" role="tab" aria-selected="true" title="Design &amp; Properties">
+            <span class="mi mi-tune" aria-hidden="true"></span><span>Design</span>
+          </button>
+          <button class="sidebar-tab" data-tab="text" role="tab" aria-selected="false" title="Text &amp; Font">
+            <span class="mi mi-text_fields" aria-hidden="true"></span><span>Text</span>
+          </button>
+          <button class="sidebar-tab" data-tab="path" role="tab" aria-selected="false" title="Path &amp; Generate">
+            <span class="mi mi-polyline" aria-hidden="true"></span><span>Path</span>
+          </button>
+          <button class="sidebar-tab" data-tab="layers" role="tab" aria-selected="false" title="Layers">
+            <span class="mi mi-layers" aria-hidden="true"></span><span>Layers</span>
+          </button>
+          <button class="sidebar-tab" data-tab="page" role="tab" aria-selected="false" title="Page &amp; Export">
+            <span class="mi mi-settings" aria-hidden="true"></span><span>Page</span>
+          </button>
+          <button class="sidebar-tab" data-tab="history" role="tab" aria-selected="false" title="History &amp; Shortcuts">
+            <span class="mi mi-history" aria-hidden="true"></span><span>History</span>
+          </button>
+        </div>
+
+        <div class="sidebar-panels">
+          <div class="tab-panel active" data-tab-panel="design" role="tabpanel">
+            <section class="panel">
+              <div class="panel-header">Properties</div>
+              <div class="panel-body" id="properties-body"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-header">Align</div>
+              <div class="panel-body" id="align-body"></div>
+            </section>
+          </div>
+
+          <div class="tab-panel" data-tab-panel="text" role="tabpanel" hidden>
+            <section class="panel">
+              <div class="panel-header">Typography</div>
+              <div class="panel-body" id="text-body"></div>
+            </section>
+          </div>
+
+          <div class="tab-panel" data-tab-panel="path" role="tabpanel" hidden>
+            <section class="panel">
+              <div class="panel-header">Path &amp; Generate</div>
+              <div class="panel-body" id="actions-body"></div>
+            </section>
+          </div>
+
+          <div class="tab-panel" data-tab-panel="layers" role="tabpanel" hidden>
+            <section class="panel">
+              <div class="panel-header">Layers</div>
+              <div class="panel-body" id="layers-body"></div>
+            </section>
+          </div>
+
+          <div class="tab-panel" data-tab-panel="page" role="tabpanel" hidden>
+            <section class="panel">
+              <div class="panel-header">Page</div>
+              <div class="panel-body">
+                <div class="field-row">
+                  <label for="page-width">Width (px)</label>
+                  <input id="page-width" type="number" min="1" max="20000" step="1">
+                </div>
+                <div class="field-row">
+                  <label for="page-height">Height (px)</label>
+                  <input id="page-height" type="number" min="1" max="20000" step="1">
+                </div>
+                <div class="field-row">
+                  <label for="png-scale">PNG export scale</label>
+                  <select id="png-scale">
+                    <option value="1">1x</option>
+                    <option value="2">2x</option>
+                    <option value="4">4x</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label for="blur-scale">SVG blur raster scale</label>
+                  <select id="blur-scale">
+                    <option value="1">1x</option>
+                    <option value="2" selected>2x</option>
+                    <option value="4">4x</option>
+                  </select>
+                </div>
+                <p class="hint-text">SVG is the primary export; blurred objects are baked to embedded bitmaps at the chosen scale.</p>
+              </div>
+            </section>
+          </div>
+
+          <div class="tab-panel" data-tab-panel="history" role="tabpanel" hidden>
+            <section class="panel">
+              <div class="panel-header">History</div>
+              <div class="panel-body" id="history-body"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-header">Keyboard shortcuts</div>
+              <div class="panel-body">
+                <div class="shortcut-list" id="shortcuts-body">
+                  <div class="shortcut-row"><span>Object to Path</span><span><kbd>F</kbd></span></div>
+                  <div class="shortcut-row"><span>Undo</span><span><kbd>Ctrl</kbd>+<kbd>Z</kbd></span></div>
+                  <div class="shortcut-row"><span>Redo</span><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></span></div>
+                  <div class="shortcut-row"><span>Copy / Cut / Paste</span><span><kbd>Ctrl</kbd>+<kbd>C</kbd> <kbd>Ctrl</kbd>+<kbd>X</kbd> <kbd>Ctrl</kbd>+<kbd>V</kbd></span></div>
+                  <div class="shortcut-row"><span>Select all</span><span><kbd>Ctrl</kbd>+<kbd>A</kbd></span></div>
+                  <div class="shortcut-row"><span>Add/remove selection</span><span><kbd>Shift</kbd>+click</span></div>
+                  <div class="shortcut-row"><span>Delete selected</span><span><kbd>Delete</kbd> / <kbd>Backspace</kbd></span></div>
+                  <div class="shortcut-row"><span>Clear selection / cancel</span><span><kbd>Esc</kbd></span></div>
+                  <div class="shortcut-row"><span>Nudge</span><span><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> <span class="shortcut-note">+ Shift = 10px</span></span></div>
+                  <div class="shortcut-row"><span>Move object forward / backward</span><span><kbd>PgUp</kbd> / <kbd>PgDn</kbd></span></div>
+                  <div class="shortcut-row"><span>Move object to top / bottom</span><span><kbd>Home</kbd> / <kbd>End</kbd></span></div>
+                  <div class="shortcut-row"><span>Constrain drag axis / center resize</span><span><kbd>Ctrl</kbd>+drag / <kbd>Ctrl</kbd>+resize</span></div>
+                  <div class="shortcut-row"><span>Pan canvas</span><span><kbd>Space</kbd>+drag · middle mouse · wheel</span></div>
+                  <div class="shortcut-row"><span>Pan horizontally</span><span><kbd>Shift</kbd>+wheel</span></div>
+                  <div class="shortcut-row"><span>Zoom</span><span><kbd>Ctrl</kbd>+wheel</span></div>
+                  <div class="shortcut-row"><span>Apply / cancel warp</span><span><kbd>Enter</kbd> / <kbd>Esc</kbd></span></div>
+                  <div class="shortcut-row"><span>Tools</span><span><kbd>V</kbd><span class="shortcut-note">select</span> <kbd>N</kbd><span class="shortcut-note">nodes</span> <kbd>H</kbd><span class="shortcut-note">pan</span> <kbd>R</kbd><span class="shortcut-note">rect</span> <kbd>E</kbd><span class="shortcut-note">ellipse</span> <kbd>P</kbd><span class="shortcut-note">polygon</span> <kbd>T</kbd><span class="shortcut-note">text</span> <kbd>X</kbd><span class="shortcut-note">extrude</span> <kbd>G</kbd><span class="shortcut-note">glow</span> <kbd>W</kbd><span class="shortcut-note">envelope</span> <kbd>C</kbd><span class="shortcut-note">perspective</span></span></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div id="leave-modal" class="modal-overlay" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="leave-modal-title">
+        <div class="modal-header">
+          <span class="mi mi-warning modal-icon" aria-hidden="true"></span>
+          <h2 id="leave-modal-title">Leave without saving?</h2>
+        </div>
+        <p class="modal-text">You have unsaved changes in this document. If you go back to Intro Tools now, your changes will be lost.</p>
+        <div class="modal-actions">
+          <button id="leave-cancel-btn" class="btn">Stay</button>
+          <button id="leave-confirm-btn" class="btn btn-danger">Leave page</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+    <input id="file-input-import" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg" hidden>
+    <input id="file-input-font" type="file" accept=".ttf,.otf,.woff" hidden>
+  </div>
+  <script type="module" src="../src/3d-text-maker/app.ts"></script>
+</body>
+</html>

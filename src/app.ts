@@ -16,8 +16,6 @@ import { VolumeEditor } from './ui/volume-editor';
 import { detectDrumOnsetsSmart } from './audio/onset-model';
 import type { FilterSlope } from './audio/filter';
 import { DEFAULT_REVERB_SETTINGS, type ReverbSettings } from './audio/reverb';
-import moonIcon from '../img/moon.svg';
-import sunIcon from '../img/sun.svg';
 
 type Mode = 'trim' | 'markers' | 'filter';
 
@@ -83,6 +81,7 @@ class LowPassEditor {
 
     this.setupThemeToggle();
     this.setupInfoPopup();
+    this.setupHomeNavigation();
 
     const openAnotherBtn = document.getElementById('open-another-btn') as HTMLButtonElement | null;
     const openFilePicker = () => fileInput.click();
@@ -391,8 +390,11 @@ class LowPassEditor {
   private setTheme(theme: 'dark' | 'light'): void {
     document.documentElement.setAttribute('data-theme', theme);
     try { localStorage.setItem('lowpass-theme', theme); } catch {}
-    (document.getElementById('theme-icon') as HTMLImageElement).src =
-      theme === 'dark' ? moonIcon : sunIcon;
+    const themeIcon = document.getElementById('theme-icon');
+    if (themeIcon) {
+      themeIcon.classList.remove('mi-dark_mode', 'mi-light_mode');
+      themeIcon.classList.add(theme === 'dark' ? 'mi-dark_mode' : 'mi-light_mode');
+    }
     this.trimWaveform?.render();
     this.markerWaveform?.render();
     this.refWaveform?.render();
@@ -405,6 +407,57 @@ class LowPassEditor {
     this.setTheme(this.getTheme());
     document.getElementById('theme-toggle-btn')!.addEventListener('click', () => {
       this.setTheme(this.getTheme() === 'light' ? 'dark' : 'light');
+    });
+  }
+
+  private allowLeave = false;
+
+  private hasUnsavedWork(): boolean {
+    if (this.allowLeave) return false;
+    return this.decodedAudio !== null || this.isLoadingAudio;
+  }
+
+  private setupHomeNavigation(): void {
+    const homeLink = document.getElementById('home-link') as HTMLAnchorElement | null;
+    const modal = document.getElementById('leave-modal');
+    const stayBtn = document.getElementById('leave-stay-btn');
+    const closeBtn = document.getElementById('leave-close-btn');
+    const confirmLink = document.getElementById('leave-confirm-link');
+    if (!homeLink || !modal) return;
+
+    const close = (): void => {
+      modal.hidden = true;
+    };
+    const open = (): void => {
+      modal.hidden = false;
+      stayBtn?.focus();
+    };
+
+    homeLink.addEventListener('click', (e) => {
+      if (!this.hasUnsavedWork()) return;
+      e.preventDefault();
+      open();
+    });
+    stayBtn?.addEventListener('click', close);
+    closeBtn?.addEventListener('click', close);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) close();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !modal.hidden) {
+        e.preventDefault();
+        close();
+      }
+    });
+    confirmLink?.addEventListener('click', () => {
+      this.allowLeave = true;
+      close();
+    });
+    window.addEventListener('beforeunload', (e) => {
+      if (this.hasUnsavedWork()) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
     });
   }
 
@@ -1331,10 +1384,13 @@ class LowPassEditor {
   }
 
   private onStateChange(state: PlaybackState): void {
-    const label = state === 'playing' ? '⏸ Pause' : '▶ Play';
-    document.getElementById('trim-play-btn')!.textContent = label;
-    document.getElementById('marker-play-btn')!.textContent = label;
-    document.getElementById('filter-play-btn')!.textContent = label;
+    const content =
+      state === 'playing'
+        ? '<span class="mi mi-pause" aria-hidden="true"></span> Pause'
+        : '<span class="mi mi-play_arrow" aria-hidden="true"></span> Play';
+    document.getElementById('trim-play-btn')!.innerHTML = content;
+    document.getElementById('marker-play-btn')!.innerHTML = content;
+    document.getElementById('filter-play-btn')!.innerHTML = content;
   }
 
   private onPlaybackEnd(): void {

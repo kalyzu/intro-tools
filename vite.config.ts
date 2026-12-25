@@ -8,6 +8,7 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         mgmc: fileURLToPath(new URL('./mgmc/index.html', import.meta.url)),
+        textMaker: fileURLToPath(new URL('./3d-text-maker/index.html', import.meta.url)),
       },
     },
   },
