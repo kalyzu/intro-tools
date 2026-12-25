@@ -207,6 +207,48 @@ export interface GlowBitmapOptions {
   copies?: number;
 }
 
+/**
+ * Rasterizes the interpolated glow copies directly into one grayscale max
+ * buffer. Drawing from the outer, lowest-opacity copy towards the inner,
+ * highest-opacity copy with the `lighten` blend mode keeps the per-pixel
+ * maximum without any intermediate `getImageData` readbacks or JS pixel loops.
+ * The canvas starts opaque black, so the red channel becomes the final alpha.
+ */
+function renderGlowMax(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  scale: number,
+  x0: number,
+  y0: number,
+  startPath: PathData,
+  startFillRule: 'nonzero' | 'evenodd',
+  endPath: PathData,
+  startAlpha: number,
+  copyCount: number,
+): ImageData {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, width, height);
+  ctx.globalCompositeOperation = 'lighten';
+  ctx.setTransform(scale, 0, 0, scale, -x0 * scale, -y0 * scale);
+
+  for (let i = copyCount - 1; i >= 0; i -= 1) {
+    const t = i / copyCount;
+    const opacity = startAlpha * (1 - t);
+    const gray = Math.round(Math.max(0, Math.min(1, opacity)) * 255);
+    if (gray <= 0) continue;
+    const copyPath = interpolatePathData(startPath, endPath, t);
+    ctx.fillStyle = `rgb(${gray},${gray},${gray})`;
+    ctx.fill(new Path2D(pathToD(copyPath)), startFillRule);
+  }
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  return ctx.getImageData(0, 0, width, height);
+}
+
 export function createGlowBitmap(
   startPath: PathData,
   startFillRule: 'nonzero' | 'evenodd',
@@ -271,56 +313,34 @@ export function createGlowBitmap(
   const copyCount = Number.isFinite(options.copies) && (options.copies as number) > 0
     ? Math.floor(options.copies as number)
     : glowCopyCount(sa);
-  const maxAlpha = new Float32Array(width * height);
-
-  for (let i = 0; i < copyCount; i += 1) {
-    const t = i / copyCount;
-    const opacity = sa * (1 - t);
-    if (opacity <= 0) continue;
-    const copyPath = interpolatePathData(startPath, endPath, t);
-    const copyBounds = getPathBounds(copyPath);
-    if (!copyBounds) continue;
-
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-    ctx.setTransform(scale, 0, 0, scale, -x0 * scale, -y0 * scale);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill(new Path2D(pathToD(copyPath)), startFillRule);
-
-    const px0 = Math.max(0, Math.floor((copyBounds.minX - x0) * scale) - 1);
-    const py0 = Math.max(0, Math.floor((copyBounds.minY - y0) * scale) - 1);
-    const px1 = Math.min(width, Math.ceil((copyBounds.maxX - x0) * scale) + 1);
-    const py1 = Math.min(height, Math.ceil((copyBounds.maxY - y0) * scale) + 1);
-    const copyWidth = px1 - px0;
-    const copyHeight = py1 - py0;
-    if (copyWidth <= 0 || copyHeight <= 0) continue;
-    const imageData = ctx.getImageData(px0, py0, copyWidth, copyHeight);
-    accumulateMaxCopy(
-      maxAlpha,
-      width,
-      height,
-      imageData.data,
-      copyWidth,
-      copyHeight,
-      px0,
-      py0,
-      opacity,
-    );
-  }
-
-  const image = ctx.createImageData(width, height);
+  const image = renderGlowMax(
+    ctx,
+    width,
+    height,
+    scale,
+    x0,
+    y0,
+    startPath,
+    startFillRule,
+    endPath,
+    sa,
+    copyCount,
+  );
   const data = image.data;
   const [r, g, b] = color;
-  for (let i = 0; i < maxAlpha.length; i += 1) {
-    const a = Math.round(Math.max(0, Math.min(1, maxAlpha[i])) * 255);
-    if (a === 0) continue;
-    const o = i * 4;
+  for (let o = 0; o < data.length; o += 4) {
+    const a = data[o];
+    if (a === 0) {
+      data[o + 1] = 0;
+      data[o + 2] = 0;
+      data[o + 3] = 0;
+      continue;
+    }
     data[o] = r;
     data[o + 1] = g;
     data[o + 2] = b;
     data[o + 3] = a;
   }
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.putImageData(image, 0, 0);
   const dataUrl = canvas.toDataURL('image/png');
   return {
