@@ -33,6 +33,15 @@ export function getObjectWorldBounds(obj: SceneObject, includeStroke = true): Bo
   return transformBounds(getObjectLocalBounds(obj, includeStroke), obj.transform);
 }
 
+export function boundsContainsBounds(outer: Bounds, inner: Bounds): boolean {
+  return (
+    inner.minX >= outer.minX &&
+    inner.maxX <= outer.maxX &&
+    inner.minY >= outer.minY &&
+    inner.maxY <= outer.maxY
+  );
+}
+
 export function getSelectionWorldBounds(doc: DocumentModel, ids: Iterable<string>): Bounds | null {
   let bounds: Bounds | null = null;
   for (const id of ids) {

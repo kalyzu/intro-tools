@@ -17,7 +17,9 @@ import {
   getFontEntry,
   fuzzyFilterFonts,
   fuzzyScore,
+  isChromiumBrowser,
 } from '../../src/3d-text-maker/fonts';
+import { boundsContainsBounds } from '../../src/3d-text-maker/geometry/bounds';
 import { opentypeCommandsToPathData } from '../../src/3d-text-maker/geometry/text';
 import { parseSvgTransform } from '../../src/3d-text-maker/import';
 import { applyMatrix } from '../../src/3d-text-maker/geometry/matrix';
@@ -120,6 +122,39 @@ describe('font helpers', () => {
     expect(result).toContain('DejaVu Serif');
     expect(result).not.toContain('Arial');
     expect(fuzzyFilterFonts('', ['B', 'A'])).toEqual(['B', 'A']);
+  });
+
+  it('recognizes Chromium browsers but not Firefox or Safari', () => {
+    expect(
+      isChromiumBrowser(
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      ),
+    ).toBe(true);
+    expect(
+      isChromiumBrowser(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0',
+      ),
+    ).toBe(true);
+    expect(
+      isChromiumBrowser(
+        'Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0',
+      ),
+    ).toBe(false);
+    expect(
+      isChromiumBrowser(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('bounds containment', () => {
+  it('requires the selection marquee to fully encapsulate an object', () => {
+    const marquee = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+    expect(boundsContainsBounds(marquee, { minX: 10, minY: 10, maxX: 90, maxY: 90 })).toBe(true);
+    expect(boundsContainsBounds(marquee, { minX: 0, minY: 0, maxX: 100, maxY: 100 })).toBe(true);
+    expect(boundsContainsBounds(marquee, { minX: 50, minY: 10, maxX: 110, maxY: 90 })).toBe(false);
+    expect(boundsContainsBounds(marquee, { minX: -1, minY: 10, maxX: 90, maxY: 90 })).toBe(false);
   });
 });
 

@@ -67,6 +67,7 @@ import {
   type FlatSubpath,
 } from './geometry/path';
 import {
+  boundsContainsBounds,
   getObjectWorldBounds,
   getSelectionWorldBounds,
 } from './geometry/bounds';
@@ -101,6 +102,7 @@ import {
   getUniqueFamilies,
   hasLoadedSystemFonts,
   hasLocalFontAccess,
+  isChromiumBrowser,
   loadSystemFonts,
   uploadFontFile,
 } from './fonts';
@@ -118,6 +120,7 @@ import {
 } from './export';
 import { SnapshotHistory } from './history';
 import { HsvPicker } from './ui/hsv-picker';
+import { NiceSlider } from './ui/nice-slider';
 
 type ToolId =
   | 'select'
@@ -229,7 +232,7 @@ interface LastTextFont {
 const TOOL_META: Record<ToolId, { name: string; hint: string }> = {
   select: {
     name: 'Select',
-    hint: 'Drag to move · Ctrl+drag locks an axis · Ctrl+resize centers · Shift adds · wheel pans · Ctrl+wheel zooms',
+    hint: 'Drag to move · Ctrl+drag locks an axis · Ctrl+resize centers · Shift toggles · wheel pans · Ctrl+wheel zooms',
   },
   node: {
     name: 'Nodes',
@@ -327,6 +330,11 @@ class TextMakerApp {
   private pngScale = 1;
   private blurScale = 2;
   private alignRelative: 'selection' | 'page' = 'selection';
+  private activePaintTab: 'fill' | 'strokePaint' | 'strokeStyle' = 'fill';
+  private activeGradientStop: { fill: 0 | 1; stroke: 0 | 1 } = { fill: 0, stroke: 0 };
+  private autoLoadSystemFonts = false;
+  private autoFontRetryBound = false;
+  private readonly autoFontStorageKey = '3d-text-maker-auto-load-system-fonts';
   private allowLeave = false;
   private fontListHeight = 218;
   private fontListObserver: ResizeObserver | null = null;
@@ -339,7 +347,6 @@ class TextMakerApp {
     letterSpacing: 0,
     fontId: null,
   };
-  private hsvPicker: HsvPicker;
   private toastTimer: number | undefined;
   private exporting = false;
   private lastClickTime = 0;
@@ -414,7 +421,7 @@ class TextMakerApp {
       importFileInput: q<HTMLInputElement>('file-input-import'),
       fontFileInput: q<HTMLInputElement>('file-input-font'),
     };
-    this.hsvPicker = new HsvPicker();
+    this.autoLoadSystemFonts = this.readAutoLoadSystemFonts();
     this.doc = createDocument();
     this.history = new SnapshotHistory<EditorSnapshot>(
       this.snapshot(),
@@ -426,6 +433,7 @@ class TextMakerApp {
     this.resizeOverlay();
     this.fitViewToPage();
     this.renderAll();
+    this.maybeAutoLoadSystemFonts();
   }
 
   // ---------------------------------------------------------------------------
@@ -1967,8 +1975,12 @@ class TextMakerApp {
     for (const layer of this.doc.layers) {
       if (!layer.visible || layer.locked) continue;
       for (const obj of layer.objects) {
-        const b = getObjectWorldBounds(obj, false);
-        if (b.maxX >= rect.minX && b.minX <= rect.maxX && b.maxY >= rect.minY && b.minY <= rect.maxY) {
+        const b = getObjectWorldBounds(obj, true);
+        if (!boundsContainsBounds(rect, b)) continue;
+        if (drag.additive) {
+          if (this.selection.has(obj.id)) this.selection.delete(obj.id);
+          else this.selection.add(obj.id);
+        } else {
           this.selection.add(obj.id);
         }
       }
@@ -2135,6 +2147,45 @@ class TextMakerApp {
       if (key === 'a') {
         e.preventDefault();
         this.selectAll();
+        return;
+      }
+      if (key === 'd' || e.code === 'KeyD') {
+        e.preventDefault();
+        this.duplicateSelection();
+        return;
+      }
+      if (e.shiftKey && (key === 'k' || e.code === 'KeyK')) {
+        e.preventDefault();
+        this.breakApartSelected();
+        return;
+      }
+      if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+') {
+        e.preventDefault();
+        this.performBoolean('union');
+        return;
+      }
+      if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') {
+        e.preventDefault();
+        this.performBoolean('difference');
+        return;
+      }
+      if (
+        (e.shiftKey && e.code === 'Digit8') ||
+        e.code === 'NumpadMultiply' ||
+        e.key === '*'
+      ) {
+        e.preventDefault();
+        this.performBoolean('intersection');
+        return;
+      }
+      if ((e.shiftKey && e.code === 'Digit6') || e.key === '^') {
+        e.preventDefault();
+        this.performBoolean('exclusion');
+        return;
+      }
+      if (e.code === 'Slash' || e.code === 'NumpadDivide' || e.key === '/') {
+        e.preventDefault();
+        this.divideSelected();
         return;
       }
       return;
@@ -2478,6 +2529,40 @@ class TextMakerApp {
     this.nodeState = { objectId: null, selected: new Set() };
     this.checkpoint('Paste');
     this.renderAll();
+  }
+
+  private duplicateSelection(): void {
+    if (this.warpSession) {
+      this.toast('Apply or cancel the warp first.', 'error');
+      return;
+    }
+    if (this.selection.size === 0) return;
+    const offset = translate(12, 12);
+    const newIds: string[] = [];
+    let targetLayerId: string | null = null;
+    for (const layer of this.doc.layers) {
+      if (layer.locked) continue;
+      const selectedIndices: number[] = [];
+      for (let i = 0; i < layer.objects.length; i += 1) {
+        if (this.selection.has(layer.objects[i].id)) selectedIndices.push(i);
+      }
+      for (let i = selectedIndices.length - 1; i >= 0; i -= 1) {
+        const source = layer.objects[selectedIndices[i]];
+        const copy = cloneObject(source);
+        copy.id = newId(copy.kind);
+        copy.transform = multiply(offset, copy.transform);
+        layer.objects.splice(selectedIndices[i] + 1, 0, copy);
+        newIds.push(copy.id);
+        if (!targetLayerId) targetLayerId = layer.id;
+      }
+    }
+    if (newIds.length === 0) return;
+    this.selection = new Set(newIds);
+    this.nodeState = { objectId: null, selected: new Set() };
+    if (targetLayerId) this.doc.activeLayerId = targetLayerId;
+    this.checkpoint('Duplicate');
+    this.renderAll();
+    this.toast(`Duplicated ${newIds.length} object(s).`);
   }
 
   private deleteSelection(label = 'Delete'): void {
@@ -2834,6 +2919,15 @@ class TextMakerApp {
     this.toast('Image masked by path.');
   }
 
+  private unmaskImage(image: ImageObject): void {
+    if (!image.clipPath) return;
+    image.clipPath = null;
+    image.clipRule = 'nonzero';
+    this.checkpoint('Unmask Image');
+    this.renderAll();
+    this.toast('Image unmasked.');
+  }
+
   private extrudeSelected(): void {
     const selected = this.selectedObjectsAll();
     if (selected.length !== 2 || selected.some((o) => o.kind !== 'path')) {
@@ -3162,6 +3256,7 @@ class TextMakerApp {
           this.syncLayerSelectionClasses();
         }
         this.layerDragObjectId = obj.id;
+        row.classList.add('dragging');
         if (e.dataTransfer) {
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', obj.id);
@@ -3171,26 +3266,38 @@ class TextMakerApp {
         if (!this.layerDragObjectId) return;
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-        row.classList.add('drop-target');
+        const rect = row.getBoundingClientRect();
+        const above = e.clientY < rect.top + rect.height / 2;
+        this.els.layersBody
+          .querySelectorAll<HTMLElement>('.object-row')
+          .forEach((el) => {
+            if (el === row) return;
+            el.classList.remove('drop-before', 'drop-after');
+          });
+        row.classList.toggle('drop-before', above);
+        row.classList.toggle('drop-after', !above);
       });
-      row.addEventListener('dragleave', () => {
-        row.classList.remove('drop-target');
+      row.addEventListener('dragleave', (e) => {
+        if (e.relatedTarget instanceof Node && row.contains(e.relatedTarget)) return;
+        row.classList.remove('drop-before', 'drop-after');
       });
       row.addEventListener('drop', (e) => {
         e.preventDefault();
-        row.classList.remove('drop-target');
+        const rect = row.getBoundingClientRect();
+        const above = e.clientY < rect.top + rect.height / 2;
+        this.els.layersBody
+          .querySelectorAll<HTMLElement>('.object-row')
+          .forEach((el) => el.classList.remove('drop-before', 'drop-after'));
         const draggedId = this.layerDragObjectId;
         this.layerDragObjectId = null;
         if (!draggedId) return;
-        const rect = row.getBoundingClientRect();
-        const above = e.clientY < rect.top + rect.height / 2;
         this.handleObjectDrop(draggedId, obj.id, above);
       });
       row.addEventListener('dragend', () => {
         this.layerDragObjectId = null;
         this.els.layersBody
-          .querySelectorAll<HTMLElement>('.object-row.drop-target')
-          .forEach((el) => el.classList.remove('drop-target'));
+          .querySelectorAll<HTMLElement>('.object-row')
+          .forEach((el) => el.classList.remove('drop-before', 'drop-after', 'dragging'));
       });
 
       list.append(row);
@@ -3251,43 +3358,321 @@ class TextMakerApp {
       return;
     }
     const obj = objs[0];
+    if (obj.kind === 'image') {
+      body.append(make('div', 'text-meta', `Image · ${Math.round(obj.width)} × ${Math.round(obj.height)} px`));
+      if (obj.clipPath) {
+        const group = make('div', 'prop-group');
+        group.append(make('div', 'hint-text', 'This image is masked by a path.'));
+        const unmaskBtn = make('button', 'btn btn-danger btn-small');
+        unmaskBtn.innerHTML = `${iconMarkup('layers_clear')}<span>Unmask</span>`;
+        unmaskBtn.addEventListener('click', () => this.unmaskImage(obj));
+        group.append(unmaskBtn);
+        body.append(group);
+      }
+      this.appendOpacityAndBlur(body, [obj]);
+      return;
+    }
+
     if (obj.kind === 'text') {
       body.append(make('div', 'text-meta', 'Text object'));
       const editBtn = make('button', 'btn btn-small');
       editBtn.innerHTML = `${iconMarkup('text_fields')}<span>Edit text, font &amp; spacing</span>`;
       editBtn.addEventListener('click', () => this.setSidebarTab('text'));
       body.append(editBtn);
-      body.append(
+    } else {
+      body.append(make('div', 'text-meta', `Path · ${obj.path.length} subpath(s)`));
+    }
+
+    const tabs = make('div', 'paint-tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Fill and stroke');
+    const tabDefs: Array<[typeof this.activePaintTab, string]> = [
+      ['fill', 'Fill'],
+      ['strokePaint', 'Stroke fill'],
+      ['strokeStyle', 'Stroke style'],
+    ];
+    for (const [tab, label] of tabDefs) {
+      const btn = make('button', `paint-tab${this.activePaintTab === tab ? ' active' : ''}`, label);
+      btn.type = 'button';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(this.activePaintTab === tab));
+      btn.addEventListener('click', () => {
+        this.activePaintTab = tab;
+        this.renderProperties();
+      });
+      tabs.append(btn);
+    }
+    body.append(tabs);
+
+    const paintPanel = make('div', 'paint-tab-panel');
+    if (this.activePaintTab === 'fill') {
+      this.buildPaintTab(paintPanel, obj, 'fill', obj.fill, defaultFillColor());
+      if (obj.kind === 'path') {
+        const ruleRow = make('div', 'field-row');
+        const ruleLabel = make('label', '', 'Fill rule');
+        const ruleSelect = make('select');
+        for (const rule of ['nonzero', 'evenodd']) {
+          const option = make('option');
+          option.value = rule;
+          option.textContent = rule;
+          ruleSelect.append(option);
+        }
+        ruleSelect.value = obj.fillRule;
+        ruleSelect.addEventListener('change', () => {
+          obj.fillRule = ruleSelect.value === 'evenodd' ? 'evenodd' : 'nonzero';
+          this.checkpoint('Fill Rule');
+          this.renderCanvasOnly();
+        });
+        ruleRow.append(ruleLabel, ruleSelect);
+        paintPanel.append(ruleRow);
+      }
+    } else if (this.activePaintTab === 'strokePaint') {
+      this.buildPaintTab(paintPanel, obj, 'stroke', obj.stroke?.paint ?? null, defaultFillColor());
+    } else {
+      this.buildStrokeStyleTab(paintPanel, obj);
+    }
+    body.append(paintPanel);
+    this.appendOpacityAndBlur(body, [obj]);
+  }
+
+  private buildPaintTab(
+    parent: HTMLElement,
+    obj: SceneObject,
+    kind: 'fill' | 'stroke',
+    paint: Paint | null,
+    fallbackColor: HSVColor,
+  ): void {
+    const getPaint = (): Paint | null => (kind === 'fill' ? obj.fill : obj.stroke?.paint ?? null);
+    const typeRow = make('div', 'paint-type-row');
+    const previewEls = new Map<'solid' | 'linear' | 'radial', HTMLSpanElement>();
+    const types: Array<'none' | 'solid' | 'linear' | 'radial'> = [
+      'none',
+      'solid',
+      'linear',
+      'radial',
+    ];
+    const titles: Record<typeof types[number], string> = {
+      none: 'No paint',
+      solid: 'Solid color',
+      linear: 'Linear gradient',
+      radial: 'Radial gradient',
+    };
+    const currentType = this.paintType(paint);
+    for (const type of types) {
+      const btn = make('button', `paint-type-btn${type === currentType ? ' active' : ''}`);
+      btn.type = 'button';
+      btn.dataset.paintType = type;
+      btn.title = titles[type];
+      btn.setAttribute('aria-label', titles[type]);
+      btn.setAttribute('aria-pressed', String(type === currentType));
+      if (type === 'none') {
+        const icon = make('span', 'mi mi-close');
+        icon.setAttribute('aria-hidden', 'true');
+        btn.append(icon);
+      } else {
+        const preview = make('span', 'paint-type-preview');
+        btn.append(preview);
+        previewEls.set(type, preview);
+      }
+      btn.addEventListener('click', () => this.setPaintType(obj, kind, type));
+      typeRow.append(btn);
+    }
+    parent.append(typeRow);
+
+    const activeStop = this.activeGradientStop[kind];
+    const stopSwatches: Array<HTMLSpanElement | null> = [null, null];
+    if (paint && paint.type !== 'solid') {
+      const stopRow = make('div', 'gradient-stop-row');
+      for (const stopIndex of [0, 1] as const) {
+        const btn = make(
+          'button',
+          `gradient-stop-btn${activeStop === stopIndex ? ' active' : ''}`,
+        );
+        btn.type = 'button';
+        btn.title = `Edit gradient stop ${stopIndex + 1}`;
+        const swatch = make('span', 'gradient-stop-swatch');
+        stopSwatches[stopIndex] = swatch;
+        btn.append(swatch, make('span', '', `Stop ${stopIndex + 1}`));
+        btn.addEventListener('click', () => {
+          this.activeGradientStop[kind] = stopIndex;
+          this.renderProperties();
+        });
+        stopRow.append(btn);
+      }
+      parent.append(stopRow);
+    }
+
+    const refreshPreviews = (): void => {
+      const livePaint = getPaint();
+      for (const [type, preview] of previewEls) {
+        const candidate = this.paintForType(livePaint, type, fallbackColor);
+        preview.style.background = this.paintPreviewCss(candidate);
+      }
+      if (livePaint && livePaint.type !== 'solid') {
+        for (const stopIndex of [0, 1] as const) {
+          const swatch = stopSwatches[stopIndex];
+          if (swatch) {
+            swatch.style.setProperty(
+              '--swatch-color',
+              hsvToCss(livePaint.stops[stopIndex].color),
+            );
+          }
+        }
+      }
+    };
+    refreshPreviews();
+
+    const activeColor = paint
+      ? paint.type === 'solid'
+        ? paint.color
+        : paint.stops[activeStop].color
+      : fallbackColor;
+    const liveLabel = kind === 'fill' ? 'Change Fill' : 'Change Stroke';
+    const picker = new HsvPicker();
+    picker.mount(parent, activeColor, {
+      disabled: paint === null,
+      onChange: (color) => {
+        const livePaint = getPaint();
+        if (!livePaint) return;
+        if (livePaint.type === 'solid') {
+          livePaint.color = color;
+        } else {
+          livePaint.stops[this.activeGradientStop[kind]].color = color;
+        }
+        refreshPreviews();
+        this.markLive(liveLabel);
+      },
+      onCommit: () => this.commitLiveEdit(),
+    });
+
+    if (paint && paint.type === 'linear') {
+      const angleSlider = new NiceSlider({
+        min: 0,
+        max: 360,
+        step: 1,
+        value: paint.angle,
+        ariaLabel: 'Gradient angle',
+        trackBackground: 'linear-gradient(to right, #2e353c, #9aa1a9)',
+        onInput: (value) => {
+          const livePaint = getPaint();
+          if (!livePaint || livePaint.type !== 'linear') return;
+          livePaint.angle = value;
+          refreshPreviews();
+          this.markLive(kind === 'fill' ? 'Change Fill Gradient' : 'Change Stroke Gradient');
+        },
+        onCommit: () => this.commitLiveEdit(),
+      });
+      parent.append(this.fieldRow('Angle (°)', angleSlider.element));
+    }
+  }
+
+  private paintPreviewCss(paint: Paint | null): string {
+    if (!paint) return 'transparent';
+    if (paint.type === 'solid') return hsvToCss(paint.color);
+    const stops = paint.stops
+      .map((stop) => `${hsvToCss(stop.color)} ${Math.round(stop.offset * 100)}%`)
+      .join(', ');
+    if (paint.type === 'linear') {
+      return `linear-gradient(${paint.angle + 90}deg, ${stops})`;
+    }
+    return `radial-gradient(circle at 50% 50%, ${stops})`;
+  }
+
+  private setPaintType(
+    obj: SceneObject,
+    kind: 'fill' | 'stroke',
+    newType: 'none' | 'solid' | 'linear' | 'radial',
+  ): void {
+    if (kind === 'fill') {
+      obj.fill = this.paintForType(obj.fill, newType, defaultFillColor());
+    } else if (newType === 'none') {
+      obj.stroke = null;
+    } else {
+      const fallback = obj.stroke?.paint ?? null;
+      const newPaint = this.paintForType(fallback, newType, defaultFillColor());
+      if (!newPaint) {
+        obj.stroke = null;
+      } else if (obj.stroke) {
+        obj.stroke.paint = newPaint;
+      } else {
+        obj.stroke = defaultStroke(newPaint);
+      }
+    }
+    this.checkpoint(kind === 'fill' ? 'Change Fill' : 'Change Stroke');
+    this.renderAll();
+  }
+
+  private buildStrokeStyleTab(parent: HTMLElement, obj: SceneObject): void {
+    if (!obj.stroke) {
+      parent.append(
         make(
           'div',
-          'hint-text',
-          'Content, font and spacing are in the Text tab. Fill, stroke, opacity and blur stay here.',
+          'empty-state',
+          'No stroke. Choose a paint type in the Stroke fill tab to add a stroke.',
         ),
       );
-      this.buildFillAndStroke(body, obj);
-      this.appendOpacityAndBlur(body, [obj]);
-    } else if (obj.kind === 'path') {
-      const info = make('div', 'text-meta', `Path · ${obj.path.length} subpath(s)`);
-      body.append(info);
-      this.buildFillAndStroke(body, obj);
-      this.appendOpacityAndBlur(body, [obj]);
-    } else {
-      body.append(make('div', 'text-meta', `Image · ${Math.round(obj.width)} × ${Math.round(obj.height)} px`));
-      if (obj.clipPath) {
-        const group = make('div', 'prop-group');
-        group.append(make('div', 'hint-text', 'This image is masked by a path.'));
-        const removeBtn = make('button', 'btn btn-danger btn-small');
-        removeBtn.innerHTML = `${iconMarkup('layers_clear')}<span>Remove Mask</span>`;
-        removeBtn.addEventListener('click', () => {
-          obj.clipPath = null;
-          this.checkpoint('Remove Mask');
-          this.renderAll();
-        });
-        group.append(removeBtn);
-        body.append(group);
-      }
-      this.appendOpacityAndBlur(body, [obj]);
+      return;
     }
+    const stroke = obj.stroke;
+    const widthSlider = new NiceSlider({
+      min: 0,
+      max: 500,
+      step: 0.5,
+      digits: 1,
+      value: stroke.width,
+      ariaLabel: 'Stroke width',
+      trackBackground: 'linear-gradient(to right, rgba(255,255,255,0.08), rgba(75,188,81,0.75))',
+      onInput: (value) => {
+        if (obj.stroke) obj.stroke.width = value;
+        this.markLive('Change Stroke Width');
+      },
+      onCommit: () => this.commitLiveEdit(),
+    });
+    parent.append(this.fieldRow('Width (px)', widthSlider.element));
+
+    const joinRow = make('div', 'field-row');
+    const joinLabel = make('label', '', 'Join');
+    const joinSelect = make('select');
+    for (const [value, text] of [
+      ['miter', 'Sharp (miter)'],
+      ['round', 'Rounded'],
+      ['bevel', 'Bevel'],
+    ] as Array<[StrokeJoin, string]>) {
+      const option = make('option');
+      option.value = value;
+      option.textContent = text;
+      joinSelect.append(option);
+    }
+    joinSelect.value = stroke.join;
+    joinSelect.addEventListener('change', () => {
+      if (obj.stroke) obj.stroke.join = joinSelect.value as StrokeJoin;
+      this.checkpoint('Change Stroke Style');
+      this.renderCanvasOnly();
+    });
+    joinRow.append(joinLabel, joinSelect);
+    parent.append(joinRow);
+
+    const capRow = make('div', 'field-row');
+    const capLabel = make('label', '', 'Cap');
+    const capSelect = make('select');
+    for (const [value, text] of [
+      ['butt', 'Butt'],
+      ['round', 'Rounded'],
+      ['square', 'Square'],
+    ] as Array<[StrokeCap, string]>) {
+      const option = make('option');
+      option.value = value;
+      option.textContent = text;
+      capSelect.append(option);
+    }
+    capSelect.value = stroke.cap;
+    capSelect.addEventListener('change', () => {
+      if (obj.stroke) obj.stroke.cap = capSelect.value as StrokeCap;
+      this.checkpoint('Change Stroke Style');
+      this.renderCanvasOnly();
+    });
+    capRow.append(capLabel, capSelect);
+    parent.append(capRow);
   }
 
   private populateFontStyleSelect(select: HTMLSelectElement, obj: TextObject): void {
@@ -3331,11 +3716,39 @@ class TextMakerApp {
     }
   }
 
+  private appendSystemFontSetting(parent: HTMLElement): void {
+    if (!isChromiumBrowser() || !hasLocalFontAccess()) return;
+    const group = make('div', 'prop-group');
+    group.append(make('div', 'prop-title', 'System fonts'));
+    const label = make('label', 'check-row');
+    const checkbox = make('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = this.autoLoadSystemFonts;
+    checkbox.addEventListener('change', () => {
+      this.autoLoadSystemFonts = checkbox.checked;
+      this.writeAutoLoadSystemFonts(checkbox.checked);
+      if (checkbox.checked && hasLocalFontAccess() && !hasLoadedSystemFonts()) {
+        void this.loadFonts(true, false);
+      }
+    });
+    label.append(checkbox, make('span', '', 'Always load system fonts when opening 3D Text Maker'));
+    group.append(label);
+    group.append(
+      make(
+        'div',
+        'hint-text',
+        'Uses the Local Font Access permission prompt. Chromium browsers only.',
+      ),
+    );
+    parent.append(group);
+  }
+
   private renderTextPanel(): void {
     this.fontListObserver?.disconnect();
     this.fontListObserver = null;
     const body = this.els.textBody;
     body.textContent = '';
+    this.appendSystemFontSetting(body);
     const selected = this.selectedObjectsAll();
     const textObjects = selected.filter((o): o is TextObject => o.kind === 'text');
     if (textObjects.length === 0) {
@@ -3705,62 +4118,36 @@ class TextMakerApp {
     group.append(make('div', 'prop-title', 'Object'));
 
     const first = objs[0];
-    const opacityRange = make('input');
-    opacityRange.type = 'range';
-    opacityRange.min = '0';
-    opacityRange.max = '100';
-    opacityRange.step = '1';
-    opacityRange.value = String(Math.round(first.opacity * 100));
-    const opacityValue = make('span', 'field-value', `${Math.round(first.opacity * 100)}%`);
-    opacityRange.addEventListener('input', () => {
-      const v = clamp(Number(opacityRange.value) / 100, 0, 1);
-      for (const obj of objs) obj.opacity = v;
-      opacityValue.textContent = `${Math.round(v * 100)}%`;
-      this.markLive('Change Opacity');
-    });
-    opacityRange.addEventListener('change', () => this.commitLiveEdit());
-    const opacityControl = make('div', 'field-control');
-    opacityControl.append(opacityRange, opacityValue);
-    group.append(this.fieldRow('Opacity', opacityControl));
-
-    const blurInput = this.createLiveNumberInput(
-      first.blur,
-      0,
-      500,
-      1,
-      (v) => {
-        for (const obj of objs) obj.blur = v;
+    const opacitySlider = new NiceSlider({
+      min: 0,
+      max: 100,
+      step: 1,
+      value: Math.round(first.opacity * 100),
+      ariaLabel: 'Opacity',
+      trackBackground: 'linear-gradient(to right, rgba(255,255,255,0.08), rgba(75,188,81,0.85))',
+      onInput: (value) => {
+        const opacity = clamp(value / 100, 0, 1);
+        for (const obj of objs) obj.opacity = opacity;
+        this.markLive('Change Opacity');
       },
-      'Change Blur',
-    );
-    group.append(this.fieldRow('Blur (px)', blurInput));
-    body.append(group);
-  }
+      onCommit: () => this.commitLiveEdit(),
+    });
+    group.append(this.fieldRow('Opacity', opacitySlider.element));
 
-  private buildFillAndStroke(body: HTMLDivElement, obj: SceneObject): void {
-    const group = make('div', 'prop-group');
-    group.append(make('div', 'prop-title', 'Fill & Stroke'));
-    this.appendPaintEditor(group, obj, 'fill');
-    if (obj.kind === 'path') {
-      const ruleRow = make('div', 'field-row');
-      const ruleLabel = make('label', '', 'Fill rule');
-      const ruleSelect = make('select');
-      for (const rule of ['nonzero', 'evenodd']) {
-        const option = make('option');
-        option.value = rule;
-        option.textContent = rule;
-        ruleSelect.append(option);
-      }
-      ruleSelect.value = obj.fillRule;
-      ruleSelect.addEventListener('change', () => {
-        obj.fillRule = ruleSelect.value === 'evenodd' ? 'evenodd' : 'nonzero';
-        this.checkpoint('Fill Rule');
-        this.renderCanvasOnly();
-      });
-      ruleRow.append(ruleLabel, ruleSelect);
-      group.append(ruleRow);
-    }
-    this.appendStrokeEditor(group, obj);
+    const blurSlider = new NiceSlider({
+      min: 0,
+      max: 500,
+      step: 1,
+      value: Math.round(first.blur),
+      ariaLabel: 'Blur',
+      trackBackground: 'linear-gradient(to right, rgba(255,255,255,0.08), rgba(75,188,81,0.75))',
+      onInput: (value) => {
+        for (const obj of objs) obj.blur = value;
+        this.markLive('Change Blur');
+      },
+      onCommit: () => this.commitLiveEdit(),
+    });
+    group.append(this.fieldRow('Blur (px)', blurSlider.element));
     body.append(group);
   }
 
@@ -3792,208 +4179,6 @@ class TextMakerApp {
       };
     }
     return createGradientPaint(type, paint);
-  }
-
-  private paintTypeSelect(
-    parent: HTMLElement,
-    current: 'none' | 'solid' | 'linear' | 'radial',
-    onChange: (type: 'none' | 'solid' | 'linear' | 'radial') => void,
-  ): void {
-    const row = make('div', 'field-row');
-    const label = make('label', '', 'Type');
-    const select = make('select');
-    const opts: Array<[string, string]> = [
-      ['none', 'None'],
-      ['solid', 'Solid (HSV)'],
-      ['linear', 'Linear gradient'],
-      ['radial', 'Radial gradient'],
-    ];
-    for (const [value, text] of opts) {
-      const option = make('option');
-      option.value = value;
-      option.textContent = text;
-      select.append(option);
-    }
-    select.value = current;
-    select.addEventListener('change', () => {
-      onChange(select.value as 'none' | 'solid' | 'linear' | 'radial');
-    });
-    row.append(label, select);
-    parent.append(row);
-  }
-
-  private appendColorRow(
-    parent: HTMLElement,
-    labelText: string,
-    getColor: () => HSVColor,
-    setColor: (color: HSVColor) => void,
-    liveLabel: string,
-  ): HTMLButtonElement {
-    const row = make('div', 'color-row');
-    row.append(make('span', 'color-label', labelText));
-    const swatch = make('button', 'color-swatch');
-    swatch.type = 'button';
-    swatch.title = 'Open HSV color picker';
-    swatch.style.setProperty('--swatch-color', hsvToCss(getColor()));
-    swatch.addEventListener('click', () => {
-      this.hsvPicker.open(
-        swatch,
-        getColor(),
-        (color) => {
-          setColor(color);
-          swatch.style.setProperty('--swatch-color', hsvToCss(color));
-          this.markLive(liveLabel);
-        },
-        () => {
-          this.commitLiveEdit();
-        },
-      );
-    });
-    row.append(swatch);
-    parent.append(row);
-    return swatch;
-  }
-
-  private appendPaintEditor(parent: HTMLElement, obj: SceneObject, kind: 'fill' | 'stroke'): void {
-    const paint = kind === 'fill' ? obj.fill : obj.stroke?.paint ?? null;
-    const type = this.paintType(paint);
-    this.paintTypeSelect(parent, type, (newType) => {
-      if (kind === 'fill') {
-        obj.fill = this.paintForType(obj.fill, newType, defaultFillColor());
-      } else if (newType === 'none') {
-        obj.stroke = null;
-      } else {
-        const fallback = obj.stroke?.paint ?? null;
-        const newPaint = this.paintForType(fallback, newType, defaultFillColor());
-        if (!newPaint) {
-          obj.stroke = null;
-        } else if (obj.stroke) {
-          obj.stroke.paint = newPaint;
-        } else {
-          obj.stroke = defaultStroke(newPaint);
-        }
-      }
-      this.checkpoint(kind === 'fill' ? 'Change Fill' : 'Change Stroke');
-      this.renderAll();
-    });
-
-    if (!paint) return;
-
-    if (type === 'solid') {
-      this.appendColorRow(
-        parent,
-        'Color',
-        () => {
-          const currentPaint = kind === 'fill' ? obj.fill : obj.stroke?.paint ?? null;
-          return currentPaint?.type === 'solid' ? currentPaint.color : defaultFillColor();
-        },
-        (color) => {
-          const currentPaint = kind === 'fill' ? obj.fill : obj.stroke?.paint ?? null;
-          if (currentPaint?.type === 'solid') currentPaint.color = color;
-        },
-        kind === 'fill' ? 'Change Fill' : 'Change Stroke',
-      );
-    } else {
-      for (let i = 0; i < 2; i += 1) {
-        this.appendColorRow(
-          parent,
-          `Stop ${i + 1}`,
-          () => {
-            const currentPaint = kind === 'fill' ? obj.fill : obj.stroke?.paint ?? null;
-            if (currentPaint && currentPaint.type !== 'solid') return currentPaint.stops[i].color;
-            return { h: 0, s: 0, v: 1, a: 1 };
-          },
-          (color) => {
-            const currentPaint = kind === 'fill' ? obj.fill : obj.stroke?.paint ?? null;
-            if (currentPaint && currentPaint.type !== 'solid') currentPaint.stops[i].color = color;
-          },
-          kind === 'fill' ? 'Change Fill Gradient' : 'Change Stroke Gradient',
-        );
-      }
-      if (paint.type === 'linear') {
-        const row = make('div', 'field-row');
-        const label = make('label', '', 'Angle');
-        const control = make('div', 'field-control');
-        const range = make('input');
-        range.type = 'range';
-        range.min = '0';
-        range.max = '360';
-        range.step = '1';
-        range.value = String(paint.angle);
-        const valueEl = make('span', 'field-value', `${Math.round(paint.angle)}°`);
-        range.addEventListener('input', () => {
-          const currentPaint = kind === 'fill' ? obj.fill : obj.stroke?.paint ?? null;
-          if (!currentPaint || currentPaint.type !== 'linear') return;
-          currentPaint.angle = Number(range.value);
-          valueEl.textContent = `${Math.round(currentPaint.angle)}°`;
-          this.markLive(kind === 'fill' ? 'Change Fill Gradient' : 'Change Stroke Gradient');
-        });
-        range.addEventListener('change', () => this.commitLiveEdit());
-        control.append(range, valueEl);
-        row.append(label, control);
-        parent.append(row);
-      }
-    }
-  }
-
-  private appendStrokeEditor(parent: HTMLElement, obj: SceneObject): void {
-    const group = make('div', 'prop-group');
-    group.append(make('div', 'prop-title', 'Stroke'));
-    this.appendPaintEditor(group, obj, 'stroke');
-    if (!obj.stroke) {
-      parent.append(group);
-      return;
-    }
-    const stroke = obj.stroke;
-    const widthInput = this.createLiveNumberInput(stroke.width, 0, 500, 0.5, (v) => {
-      if (obj.stroke) obj.stroke.width = v;
-    }, 'Change Stroke Width');
-    group.append(this.fieldRow('Width (px)', widthInput));
-
-    const joinRow = make('div', 'field-row');
-    const joinLabel = make('label', '', 'Join');
-    const joinSelect = make('select');
-    for (const [value, text] of [
-      ['miter', 'Sharp (miter)'],
-      ['round', 'Rounded'],
-      ['bevel', 'Bevel'],
-    ] as Array<[StrokeJoin, string]>) {
-      const option = make('option');
-      option.value = value;
-      option.textContent = text;
-      joinSelect.append(option);
-    }
-    joinSelect.value = stroke.join;
-    joinSelect.addEventListener('change', () => {
-      if (obj.stroke) obj.stroke.join = joinSelect.value as StrokeJoin;
-      this.checkpoint('Change Stroke Style');
-      this.renderCanvasOnly();
-    });
-    joinRow.append(joinLabel, joinSelect);
-    group.append(joinRow);
-
-    const capRow = make('div', 'field-row');
-    const capLabel = make('label', '', 'Cap');
-    const capSelect = make('select');
-    for (const [value, text] of [
-      ['butt', 'Butt'],
-      ['round', 'Rounded'],
-      ['square', 'Square'],
-    ] as Array<[StrokeCap, string]>) {
-      const option = make('option');
-      option.value = value;
-      option.textContent = text;
-      capSelect.append(option);
-    }
-    capSelect.value = stroke.cap;
-    capSelect.addEventListener('change', () => {
-      if (obj.stroke) obj.stroke.cap = capSelect.value as StrokeCap;
-      this.checkpoint('Change Stroke Style');
-      this.renderCanvasOnly();
-    });
-    capRow.append(capLabel, capSelect);
-    group.append(capRow);
-    parent.append(group);
   }
 
   // ---------------------------------------------------------------------------
@@ -4058,14 +4243,32 @@ class TextMakerApp {
     body.append(make('div', 'section-divider'));
     const boolRow = make('div', 'btn-grid');
     const canBool = !busy && allPaths && paths.length >= 2;
-    const boolDefs: Array<[BooleanOperation, string, string, string]> = [
-      ['union', 'Union', 'merge', 'Combine all selected paths into one'],
-      ['difference', 'Difference', 'difference', 'Subtract upper paths from the bottom path'],
-      ['intersection', 'Intersect', 'join_inner', 'Keep only the overlapping area'],
-      ['exclusion', 'Exclude', 'join', 'Keep areas where an odd number of paths overlap'],
+    const boolDefs: Array<[BooleanOperation, string, string, string, string[]]> = [
+      ['union', 'Union', 'merge', 'Combine all selected paths into one', ['Ctrl', '+']],
+      [
+        'difference',
+        'Difference',
+        'difference',
+        'Subtract upper paths from the bottom path',
+        ['Ctrl', '−'],
+      ],
+      [
+        'intersection',
+        'Intersect',
+        'join_inner',
+        'Keep only the overlapping area',
+        ['Ctrl', '*'],
+      ],
+      [
+        'exclusion',
+        'Exclude',
+        'join',
+        'Keep areas where an odd number of paths overlap',
+        ['Ctrl', '^'],
+      ],
     ];
-    for (const [op, label, icon, title] of boolDefs) {
-      addActionButton(boolRow, label, icon, title, !canBool, () => this.performBoolean(op));
+    for (const [op, label, icon, title, kbd] of boolDefs) {
+      addActionButton(boolRow, label, icon, title, !canBool, () => this.performBoolean(op), kbd);
     }
     body.append(boolRow);
 
@@ -4077,6 +4280,7 @@ class TextMakerApp {
       'Split the bottom path into pieces using the top path',
       busy || !(allPaths && paths.length === 2),
       () => this.divideSelected(),
+      ['Ctrl', '/'],
     );
     addActionButton(
       splitRow,
@@ -4085,6 +4289,7 @@ class TextMakerApp {
       'Split compound path subpaths into separate paths',
       busy || !paths.some((p) => p.path.length > 1),
       () => this.breakApartSelected(),
+      ['Ctrl', 'Shift', 'K'],
     );
     body.append(splitRow);
 
@@ -4092,14 +4297,29 @@ class TextMakerApp {
       selected.length === 2 &&
       selected.some((o) => o.kind === 'image') &&
       selected.some((o) => o.kind === 'path');
-    addActionButton(
-      body,
-      'Mask Image by Path',
-      'masks',
-      'Select one image and one path to clip the image with the path',
-      busy || !hasImagePathPair,
-      () => this.maskImageByPath(),
-    );
+    const maskedImage =
+      selected.length === 1 && selected[0].kind === 'image' && selected[0].clipPath
+        ? (selected[0] as ImageObject)
+        : null;
+    if (maskedImage) {
+      addActionButton(
+        body,
+        'Unmask',
+        'layers_clear',
+        'Remove the mask from the selected image',
+        busy,
+        () => this.unmaskImage(maskedImage),
+      );
+    } else {
+      addActionButton(
+        body,
+        'Mask Image by Path',
+        'masks',
+        'Select one image and one path to clip the image with the path',
+        busy || !hasImagePathPair,
+        () => this.maskImageByPath(),
+      );
+    }
 
     body.append(
       make(
@@ -4338,13 +4558,52 @@ class TextMakerApp {
     }
   }
 
-  private async loadFonts(): Promise<void> {
+  private readAutoLoadSystemFonts(): boolean {
+    try {
+      return window.localStorage.getItem(this.autoFontStorageKey) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  private writeAutoLoadSystemFonts(value: boolean): void {
+    try {
+      window.localStorage.setItem(this.autoFontStorageKey, value ? '1' : '0');
+    } catch {
+      // Storage can be unavailable (private mode, blocked cookies); keep the in-memory choice.
+    }
+  }
+
+  private maybeAutoLoadSystemFonts(): void {
+    if (!this.autoLoadSystemFonts) return;
+    if (!isChromiumBrowser() || !hasLocalFontAccess() || hasLoadedSystemFonts()) return;
+    void this.loadFonts(true, true);
+  }
+
+  private bindAutoFontGestureRetry(): void {
+    if (this.autoFontRetryBound) return;
+    this.autoFontRetryBound = true;
+    const retry = (): void => {
+      window.removeEventListener('pointerdown', retry, true);
+      window.removeEventListener('keydown', retry, true);
+      this.autoFontRetryBound = false;
+      if (this.autoLoadSystemFonts && hasLocalFontAccess() && !hasLoadedSystemFonts()) {
+        void this.loadFonts(true, false);
+      }
+    };
+    window.addEventListener('pointerdown', retry, true);
+    window.addEventListener('keydown', retry, true);
+  }
+
+  private async loadFonts(auto = false, retryOnGesture = false): Promise<void> {
     if (!hasLocalFontAccess()) {
-      this.toast('Local Font Access is not available in this browser. Upload a font file instead.', 'error');
+      if (!auto) {
+        this.toast('Local Font Access is not available in this browser. Upload a font file instead.', 'error');
+      }
       return;
     }
     if (hasLoadedSystemFonts()) {
-      this.toast('System fonts are already loaded.');
+      if (!auto) this.toast('System fonts are already loaded.');
       return;
     }
     this.els.loadFontsBtn.disabled = true;
@@ -4367,6 +4626,11 @@ class TextMakerApp {
     } catch (err) {
       let message = err instanceof Error ? err.message : 'Could not load system fonts.';
       if (err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
+        if (auto && retryOnGesture) {
+          // Chromium can require a user gesture for the first permission prompt.
+          this.bindAutoFontGestureRetry();
+          return;
+        }
         message = 'Local font permission was denied or blocked. Type a font name or upload a font file instead.';
       }
       this.toast(`Could not load system fonts: ${message}`, 'error');

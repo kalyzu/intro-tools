@@ -47,6 +47,15 @@ export function hasLocalFontAccess(): boolean {
   return typeof window !== 'undefined' && typeof window.queryLocalFonts === 'function';
 }
 
+/** Detects Chromium-based browsers (Chrome, Edge, Opera, Brave, etc.). */
+export function isChromiumBrowser(userAgent?: string): boolean {
+  const ua =
+    userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
+  if (!ua) return false;
+  if (/Firefox\/|FxiOS\//i.test(ua)) return false;
+  return /Chrome\/|Chromium\/|CriOS\//i.test(ua);
+}
+
 export async function loadSystemFonts(): Promise<FontEntry[]> {
   if (typeof window === 'undefined' || typeof window.queryLocalFonts !== 'function') {
     throw new Error('Local Font Access is not supported in this browser. Use Chrome or Edge, or upload a font file.');

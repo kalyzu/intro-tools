@@ -44,6 +44,12 @@ const CHECKER_LAYERS =
   'linear-gradient(45deg, #9aa1a9 25%, transparent 25%, transparent 75%, #9aa1a9 75%), ' +
   'linear-gradient(-45deg, #9aa1a9 25%, transparent 25%, transparent 75%, #9aa1a9 75%)';
 
+export interface HsvPickerOptions {
+  onChange?: (color: HSVColor) => void;
+  onCommit?: () => void;
+  disabled?: boolean;
+}
+
 export class HsvPicker {
   private root: HTMLDivElement;
   private controls = new Map<Channel, SliderControl>();
@@ -51,14 +57,13 @@ export class HsvPicker {
   private preview: HTMLDivElement;
   private color: HSVColor = { h: 0, s: 0, v: 1, a: 1 };
   private onChange: ((color: HSVColor) => void) | null = null;
-  private onClose: (() => void) | null = null;
-  private isOpen = false;
-  private dragCleanup: (() => void) | null = null;
+  private onCommit: (() => void) | null = null;
+  private disabled = false;
+  private activeChannel: Channel | null = null;
 
   constructor() {
     this.root = document.createElement('div');
     this.root.className = 'hsv-picker';
-    this.root.hidden = true;
 
     const sliders = document.createElement('div');
     sliders.className = 'hsv-sliders';
@@ -116,14 +121,6 @@ export class HsvPicker {
       row.append(label, track, stepper);
       sliders.append(row);
 
-      const setChannel = (raw: number): void => {
-        const v = clamp(raw, 0, def.max);
-        if (def.channel === 'h') this.setColor({ ...this.color, h: v }, true);
-        else if (def.channel === 's') this.setColor({ ...this.color, s: v / 100 }, true);
-        else if (def.channel === 'v') this.setColor({ ...this.color, v: v / 100 }, true);
-        else this.setColor({ ...this.color, a: v / 100 }, true);
-      };
-
       const readChannel = (): number => {
         if (def.channel === 'h') return this.color.h;
         if (def.channel === 's') return this.color.s * 100;
@@ -131,19 +128,57 @@ export class HsvPicker {
         return this.color.a * 100;
       };
 
+      const setChannel = (raw: number, freezeTrack: boolean): void => {
+        if (this.disabled) return;
+        const v = clamp(raw, 0, def.max);
+        this.activeChannel = freezeTrack ? def.channel : null;
+        if (def.channel === 'h') this.setColor({ ...this.color, h: v }, true);
+        else if (def.channel === 's') this.setColor({ ...this.color, s: v / 100 }, true);
+        else if (def.channel === 'v') this.setColor({ ...this.color, v: v / 100 }, true);
+        else this.setColor({ ...this.color, a: v / 100 }, true);
+      };
+
+      const clearActive = (): void => {
+        if (this.activeChannel === null) return;
+        this.activeChannel = null;
+        this.updateTracks();
+      };
+
       range.addEventListener('input', () => {
         const val = Number(range.value);
-        if (Number.isFinite(val)) setChannel(val);
+        if (Number.isFinite(val)) setChannel(val, true);
       });
+      range.addEventListener('change', () => {
+        clearActive();
+        this.onCommit?.();
+      });
+      range.addEventListener('pointerup', clearActive);
+      range.addEventListener('pointercancel', clearActive);
+      range.addEventListener('keyup', clearActive);
+      range.addEventListener('blur', clearActive);
       numberInput.addEventListener('input', () => {
         if (numberInput.value.trim() === '') return;
         const val = Number(numberInput.value);
         if (!Number.isFinite(val)) return;
-        setChannel(val);
+        setChannel(val, true);
       });
-      numberInput.addEventListener('change', () => this.updateUI());
-      minusBtn.addEventListener('click', () => setChannel(readChannel() - 1));
-      plusBtn.addEventListener('click', () => setChannel(readChannel() + 1));
+      numberInput.addEventListener('change', () => {
+        clearActive();
+        this.updateUI();
+        this.onCommit?.();
+      });
+      numberInput.addEventListener('blur', () => {
+        clearActive();
+        this.updateUI();
+      });
+      minusBtn.addEventListener('click', () => {
+        setChannel(readChannel() - 1, false);
+        this.onCommit?.();
+      });
+      plusBtn.addEventListener('click', () => {
+        setChannel(readChannel() + 1, false);
+        this.onCommit?.();
+      });
 
       this.controls.set(def.channel, { range, track, marker, numberInput });
     }
@@ -165,22 +200,46 @@ export class HsvPicker {
     hint.textContent = 'Drag the color bars, type a value, or use − / +.';
 
     this.root.append(sliders, hexRow, hint);
-    document.body.append(this.root);
 
     this.hexInput.addEventListener('change', () => {
+      if (this.disabled) return;
       const rgb = hexToRgb(this.hexInput.value);
       if (!rgb) {
         this.updateUI();
         return;
       }
+      this.activeChannel = null;
       const hsv = rgbToHsv(rgb[0], rgb[1], rgb[2], this.color.a);
       this.setColor(hsv, true);
+      this.onCommit?.();
     });
     this.hexInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         this.hexInput.blur();
       }
     });
+  }
+
+  mount(parent: HTMLElement, initial: HSVColor, options: HsvPickerOptions = {}): this {
+    this.color = { ...initial };
+    this.onChange = options.onChange ?? null;
+    this.onCommit = options.onCommit ?? null;
+    this.disabled = options.disabled === true;
+    this.activeChannel = null;
+    this.root.classList.toggle('disabled', this.disabled);
+    for (const control of this.controls.values()) {
+      control.range.disabled = this.disabled;
+      control.numberInput.disabled = this.disabled;
+      control.range.closest('.hsv-slider-row')
+        ?.querySelectorAll<HTMLButtonElement>('.hsv-step-btn')
+        .forEach((btn) => {
+          btn.disabled = this.disabled;
+        });
+    }
+    this.hexInput.disabled = this.disabled;
+    parent.append(this.root);
+    this.updateUI();
+    return this;
   }
 
   private updateTracks(): void {
@@ -190,18 +249,20 @@ export class HsvPicker {
     const val = this.controls.get('v');
     const alpha = this.controls.get('a');
 
-    if (hue) {
+    // The slider currently being dragged keeps its gradient stable while the
+    // other channel previews follow the new color live.
+    if (hue && this.activeChannel !== 'h') {
       hue.track.style.backgroundImage =
         'linear-gradient(to right, hsl(0, 100%, 50%), hsl(60, 100%, 50%), hsl(120, 100%, 50%), hsl(180, 100%, 50%), hsl(240, 100%, 50%), hsl(300, 100%, 50%), hsl(360, 100%, 50%))';
     }
-    if (sat) {
+    if (sat && this.activeChannel !== 's') {
       const grey = Math.round(hsvToRgb({ h: this.color.h, s: 0, v: this.color.v })[0]);
       sat.track.style.backgroundImage = `linear-gradient(to right, rgb(${grey}, ${grey}, ${grey}), rgb(${r}, ${g}, ${b}))`;
     }
-    if (val) {
+    if (val && this.activeChannel !== 'v') {
       val.track.style.backgroundImage = `linear-gradient(to right, rgb(0, 0, 0), rgb(${r}, ${g}, ${b}))`;
     }
-    if (alpha) {
+    if (alpha && this.activeChannel !== 'a') {
       alpha.track.style.backgroundImage =
         `linear-gradient(to right, rgba(${r}, ${g}, ${b}, 0), rgba(${r}, ${g}, ${b}, 1)), ${CHECKER_LAYERS}`;
       alpha.track.style.backgroundSize = '100% 100%, 10px 10px, 10px 10px';
@@ -241,65 +302,5 @@ export class HsvPicker {
     };
     this.updateUI();
     if (notify && this.onChange) this.onChange({ ...this.color });
-  }
-
-  open(
-    anchor: HTMLElement,
-    initial: HSVColor,
-    onChange: (color: HSVColor) => void,
-    onClose?: () => void,
-  ): void {
-    this.color = { ...initial };
-    this.onChange = onChange;
-    this.onClose = onClose ?? null;
-    this.root.hidden = false;
-    this.isOpen = true;
-    this.updateUI();
-
-    const rect = anchor.getBoundingClientRect();
-    const pickerRect = this.root.getBoundingClientRect();
-    let left = rect.left;
-    let top = rect.bottom + 6;
-    if (left + pickerRect.width > window.innerWidth - 8) {
-      left = Math.max(8, window.innerWidth - pickerRect.width - 8);
-    }
-    if (top + pickerRect.height > window.innerHeight - 8) {
-      top = Math.max(8, rect.top - pickerRect.height - 6);
-    }
-    this.root.style.left = `${left}px`;
-    this.root.style.top = `${top}px`;
-
-    const onPointerDown = (e: PointerEvent): void => {
-      if (this.root.contains(e.target as Node) || anchor.contains(e.target as Node)) return;
-      this.close();
-    };
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        this.close();
-      }
-    };
-    this.dragCleanup = () => {
-      window.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('keydown', onKeyDown, true);
-    };
-    setTimeout(() => {
-      window.addEventListener('pointerdown', onPointerDown, true);
-      window.addEventListener('keydown', onKeyDown, true);
-    }, 0);
-  }
-
-  close(): void {
-    if (!this.isOpen) return;
-    this.isOpen = false;
-    this.root.hidden = true;
-    if (this.dragCleanup) {
-      this.dragCleanup();
-      this.dragCleanup = null;
-    }
-    const cb = this.onClose;
-    this.onClose = null;
-    this.onChange = null;
-    if (cb) cb();
   }
 }
