@@ -9,7 +9,7 @@ There are currently 2 tools:
 An in-browser SVG editor for creating intro text. It runs locally and exports SVG / PNG.
 
 - Editable canvas with pan, zoom, page size in pixels, selection handles, and node/curve editing
-- Path-based shapes (rectangles, ellipses, polygons), text objects with system-font access and text-to-path conversion, and raster/SVG import
+- Path-based shapes (rectangles, ellipses, polygons), text objects with in-canvas and sidebar editing, system-font access and text-to-path conversion, and raster/SVG import
 - Layers panel showing every object and path directly with selection, multi-select, drag reordering, and PgUp/PgDn/Home/End stacking shortcuts; copy/cut/paste in place, undo/redo history with jump-to-state, and alignment to selection or page
 - HSV fill/stroke picker, two-color linear/radial gradients, sharp/rounded strokes, and blur (baked to embedded bitmaps in SVG export)
 - Boolean operations (union, difference, intersect, exclude, divide), break apart / split at nodes, and stroke-to-path

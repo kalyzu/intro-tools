@@ -92,7 +92,12 @@ import {
   type EnvelopeSides,
 } from './geometry/warp';
 import { createGlowBitmap } from './geometry/glow';
-import { cssFontFamily, measureTextLocalBounds, textObjectToPathData } from './geometry/text';
+import {
+  cssFontFamily,
+  measureTextLocalBounds,
+  textFontCss,
+  textObjectToPathData,
+} from './geometry/text';
 import {
   findFontEntryForText,
   fuzzyFilterFonts,
@@ -229,6 +234,11 @@ interface LastTextFont {
   fontId: string | null;
 }
 
+interface CanvasTextEdit {
+  objectId: string;
+  element: HTMLTextAreaElement;
+}
+
 const TOOL_META: Record<ToolId, { name: string; hint: string }> = {
   select: {
     name: 'Select',
@@ -242,7 +252,10 @@ const TOOL_META: Record<ToolId, { name: string; hint: string }> = {
   rect: { name: 'Rectangle', hint: 'Drag on the canvas to create a rectangle · Shift constrains to a square' },
   ellipse: { name: 'Ellipse', hint: 'Drag on the canvas to create an ellipse · Shift constrains to a circle' },
   polygon: { name: 'Polygon', hint: 'Drag from the center to a vertex to create a polygon · Shift snaps rotation' },
-  text: { name: 'Text', hint: 'Click on the canvas to place text · edit it in the sidebar' },
+  text: {
+    name: 'Text',
+    hint: 'Click on the canvas to place text · type directly on the canvas · double-click text to edit it',
+  },
   extrude: {
     name: 'Extrude',
     hint: 'Select exactly two path objects, choose a mode, then press Extrude Between Paths',
@@ -319,6 +332,8 @@ class TextMakerApp {
   private nodeState: NodeState = { objectId: null, selected: new Set() };
   private warpSession: WarpSession | null = null;
   private drag: DragState | null = null;
+  private canvasTextEdit: CanvasTextEdit | null = null;
+  private textMetricsContext: CanvasRenderingContext2D | null = null;
   private spaceHeld = false;
   private clipboard: SceneObject[] = [];
   private layerDragObjectId: string | null = null;
@@ -502,6 +517,7 @@ class TextMakerApp {
   }
 
   private restoreSnapshot(state: EditorSnapshot): void {
+    this.finishCanvasTextEdit(false);
     this.doc = cloneDocument(state.doc);
     this.ensureActiveLayer();
     this.selection = new Set(state.selection.filter((id) => findObject(this.doc, id)));
@@ -651,6 +667,12 @@ class TextMakerApp {
 
     const viewport = this.els.viewport;
     viewport.addEventListener('pointerdown', (e) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest('.canvas-text-editor')
+      ) {
+        return;
+      }
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       this.onPointerDown(e);
     });
@@ -851,9 +873,13 @@ class TextMakerApp {
       'viewBox',
       `${minX} ${minY} ${Math.max(1e-6, width)} ${Math.max(1e-6, height)}`,
     );
+    const hiddenObjectIds = this.canvasTextEdit
+      ? new Set([this.canvasTextEdit.objectId])
+      : undefined;
     this.els.scene.innerHTML = buildSceneMarkup(this.doc, {
       includePageChrome: true,
       blurMode: 'filter',
+      hiddenObjectIds,
     });
   }
 
@@ -885,7 +911,7 @@ class TextMakerApp {
       this.activeTool === 'perspective';
     const hideSelectDrag =
       this.activeTool === 'select' && (drag?.kind === 'shape' || drag?.kind === 'marquee');
-    if (showSelection && !hideSelectDrag && this.selection.size > 0) {
+    if (showSelection && !hideSelectDrag && this.selection.size > 0 && !this.canvasTextEdit) {
       this.drawSelectionOutlines(ctx);
       if (this.activeTool === 'select' && !this.warpSession) {
         const bounds = getSelectionWorldBounds(this.doc, this.selection);
@@ -934,6 +960,8 @@ class TextMakerApp {
       ctx.strokeRect(x, y, rw, rh);
       ctx.restore();
     }
+
+    this.syncCanvasTextEditorGeometry();
   }
 
   private getSelectionHandles(bounds: Bounds): Array<{ id: HandleId; x: number; y: number }> {
@@ -1369,6 +1397,7 @@ class TextMakerApp {
   // ---------------------------------------------------------------------------
 
   private setTool(tool: ToolId): void {
+    this.finishCanvasTextEdit();
     if (this.warpSession && tool === this.activeTool) return;
     if (this.warpSession && tool !== this.activeTool) {
       this.finishWarpSession(true);
@@ -1789,7 +1818,7 @@ class TextMakerApp {
         if (loc) this.doc.activeLayerId = loc.layer.id;
         this.setSidebarTab('text');
         this.renderAll();
-        this.focusTextEditor(false);
+        this.startCanvasTextEdit(hit.id, false);
       } else if (hit.kind === 'path') {
         this.selection = new Set([hit.id]);
         const loc = locateObject(this.doc, hit.id);
@@ -2067,14 +2096,171 @@ class TextMakerApp {
     this.setSidebarTab('text');
     this.checkpoint('Add Text');
     this.renderAll();
-    this.focusTextEditor(true);
+    this.startCanvasTextEdit(obj.id, true);
   }
 
-  private focusTextEditor(selectAll: boolean): void {
-    const textarea = this.els.textBody.querySelector<HTMLTextAreaElement>('textarea[data-text-editor]');
-    if (!textarea) return;
-    textarea.focus();
-    if (selectAll) textarea.select();
+  private startCanvasTextEdit(objectId: string, selectAll: boolean): void {
+    const loc = locateObject(this.doc, objectId);
+    if (!loc || loc.object.kind !== 'text' || loc.layer.locked || !loc.layer.visible) return;
+    if (this.canvasTextEdit?.objectId === objectId) {
+      const existing = this.canvasTextEdit.element;
+      existing.focus();
+      if (selectAll) existing.select();
+      return;
+    }
+    this.finishCanvasTextEdit();
+
+    const obj = loc.object;
+    const el = make('textarea', 'canvas-text-editor');
+    el.dataset.canvasTextEditor = '1';
+    el.spellcheck = false;
+    el.wrap = 'off';
+    el.value = obj.text;
+    el.title = 'Edit text on canvas. Press Esc to finish.';
+    el.setAttribute('aria-label', 'Edit text on canvas');
+    this.els.viewport.append(el);
+    this.canvasTextEdit = { objectId, element: el };
+
+    el.addEventListener('input', () => {
+      if (this.canvasTextEdit?.element !== el) return;
+      const current = locateObject(this.doc, objectId);
+      if (!current || current.object.kind !== 'text') return;
+      current.object.text = el.value;
+      this.syncSidebarTextContent(el.value);
+      this.syncLayerObjectLabel(objectId);
+      this.syncCanvasTextEditorGeometry();
+      this.markLive('Edit Text');
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        el.blur();
+      }
+    });
+    el.addEventListener('blur', () => {
+      if (this.canvasTextEdit?.element === el) this.finishCanvasTextEdit();
+    });
+
+    this.renderCanvasOnly();
+    this.syncCanvasTextEditorGeometry(true);
+    el.focus();
+    if (selectAll) el.select();
+  }
+
+  private finishCanvasTextEdit(commit = true): void {
+    const edit = this.canvasTextEdit;
+    if (!edit) return;
+    this.canvasTextEdit = null;
+    edit.element.remove();
+    if (commit) {
+      if (this.liveDirty) this.commitLiveEdit();
+    } else {
+      this.liveDirty = false;
+      this.liveLabel = '';
+    }
+    this.renderCanvasOnly();
+  }
+
+  private syncSidebarTextContent(value: string): void {
+    const textarea = this.els.textBody.querySelector<HTMLTextAreaElement>(
+      'textarea[data-text-editor]',
+    );
+    if (textarea && textarea.value !== value) textarea.value = value;
+  }
+
+  private syncLayerObjectLabel(objectId: string): void {
+    const loc = locateObject(this.doc, objectId);
+    if (!loc) return;
+    const row = Array.from(
+      this.els.layersBody.querySelectorAll<HTMLElement>('.object-row'),
+    ).find((el) => el.dataset.objectId === objectId);
+    const label = row?.querySelector<HTMLElement>('.object-name');
+    if (label) label.textContent = this.objectDisplayName(loc.object);
+  }
+
+  private getTextBaselineOffset(obj: TextObject): number {
+    const lineHeight = obj.fontSize * obj.lineHeight;
+    if (!this.textMetricsContext) {
+      this.textMetricsContext = document.createElement('canvas').getContext('2d');
+    }
+    const ctx = this.textMetricsContext;
+    let ascent = obj.fontSize * 0.8;
+    let descent = obj.fontSize * 0.2;
+    if (ctx) {
+      ctx.font = textFontCss(obj);
+      const metrics = ctx.measureText('Mg');
+      const boxAscent = metrics.fontBoundingBoxAscent;
+      const boxDescent = metrics.fontBoundingBoxDescent;
+      if (Number.isFinite(boxAscent) && boxAscent > 0) ascent = boxAscent;
+      if (Number.isFinite(boxDescent) && boxDescent > 0) descent = boxDescent;
+    }
+    return (lineHeight - (ascent + descent)) / 2 + ascent;
+  }
+
+  private syncCanvasTextEditorGeometry(forceStyle = false): void {
+    const edit = this.canvasTextEdit;
+    if (!edit) return;
+    const loc = locateObject(this.doc, edit.objectId);
+    if (!loc || loc.object.kind !== 'text' || loc.layer.locked || !loc.layer.visible) return;
+    const obj = loc.object;
+    const el = edit.element;
+    const fontSize = Math.max(1, obj.fontSize);
+    const lineHeightPx = fontSize * obj.lineHeight;
+    const styleKey = [
+      obj.fontFamily,
+      obj.fontWeight,
+      obj.fontStyle,
+      obj.fontSize,
+      obj.lineHeight,
+      obj.letterSpacing,
+      obj.fill ? JSON.stringify(obj.fill) : 'none',
+    ].join('|');
+
+    if (forceStyle || el.dataset.styleKey !== styleKey) {
+      el.dataset.styleKey = styleKey;
+      el.style.fontFamily = cssFontFamily(obj.fontFamily);
+      el.style.fontSize = `${fontSize}px`;
+      el.style.fontWeight = String(obj.fontWeight);
+      el.style.fontStyle = obj.fontStyle;
+      el.style.lineHeight = `${lineHeightPx}px`;
+      el.style.letterSpacing = `${obj.letterSpacing}px`;
+      let color = '#e8ebee';
+      if (obj.fill) {
+        color =
+          obj.fill.type === 'solid'
+            ? hsvToCss(obj.fill.color)
+            : hsvToCss(obj.fill.stops[0].color);
+      }
+      el.style.color = color;
+    }
+
+    const baselineOffset = this.getTextBaselineOffset(obj);
+    const lines = obj.text.split('\n');
+    const bounds = measureTextLocalBounds(obj);
+    const padLeft = Math.max(0, -bounds.minX);
+    const padRight = Math.max(4, fontSize * 0.08);
+    const padY = fontSize * 0.2;
+    const contentWidth = Math.max(bounds.maxX, fontSize * 1.2);
+    const width = padLeft + contentWidth + padRight;
+    const height =
+      Math.max(lines.length * lineHeightPx, baselineOffset + bounds.maxY) + padY * 2;
+
+    el.style.width = `${width}px`;
+    el.style.height = `${height}px`;
+    el.style.padding = `${padY}px ${padRight}px ${padY}px ${padLeft}px`;
+
+    const viewMatrix: Matrix = {
+      a: this.view.zoom,
+      b: 0,
+      c: 0,
+      d: this.view.zoom,
+      e: this.view.tx,
+      f: this.view.ty,
+    };
+    const local = translate(bounds.minX, -baselineOffset - padY);
+    const m = multiply(viewMatrix, multiply(obj.transform, local));
+    el.style.transform = `matrix(${m.a}, ${m.b}, ${m.c}, ${m.d}, ${m.e}, ${m.f})`;
   }
 
   private currentNodePathObject(): PathObject | null {
@@ -4407,6 +4593,7 @@ class TextMakerApp {
   }
 
   private newDocument(): void {
+    this.finishCanvasTextEdit(false);
     if (this.warpSession) this.finishWarpSession(false);
     const hasObjects = this.doc.layers.some((l) => l.objects.length > 0);
     if (hasObjects && !window.confirm('Start a new document? Your current work will be lost.')) {

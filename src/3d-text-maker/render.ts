@@ -27,6 +27,7 @@ export interface SvgBuildOptions {
   embeddedFontCss?: string;
   outputWidth?: number;
   outputHeight?: number;
+  hiddenObjectIds?: Set<string>;
 }
 
 interface RenderContext {
@@ -35,6 +36,7 @@ interface RenderContext {
   blurMode: 'filter' | 'none';
   textPathOverrides?: Map<string, PathData>;
   bakedImages?: Map<string, BakedImage>;
+  hiddenObjectIds?: Set<string>;
 }
 
 export function escapeXmlText(value: string): string {
@@ -167,6 +169,7 @@ function isIdentityTransform(obj: SceneObject): boolean {
 }
 
 function renderObjectMarkup(obj: SceneObject, ctx: RenderContext): string {
+  if (ctx.hiddenObjectIds?.has(obj.id)) return '';
   const baked = ctx.bakedImages?.get(obj.id);
   if (baked) {
     return `<image x="${formatNumber(baked.x)}" y="${formatNumber(baked.y)}" width="${formatNumber(baked.width)}" height="${formatNumber(baked.height)}" href="${escapeXmlAttr(baked.dataUrl)}" preserveAspectRatio="none"/>`;
@@ -256,6 +259,7 @@ function createContext(options: SvgBuildOptions): RenderContext {
     blurMode: options.blurMode ?? 'filter',
     textPathOverrides: options.textPathOverrides,
     bakedImages: options.bakedImages,
+    hiddenObjectIds: options.hiddenObjectIds,
   };
 }
 
